@@ -14,15 +14,19 @@ digest, so a branch's next review after the update is a new lineage.
   checkout is now named `<checkout>` in a lane finding's title, reason, scenario and proposed
   test: in the forms it is given and resolved in (either separator, JSON's doubled
   backslashes, percent-encoded, the `\\?\` prefix; case-insensitively on Windows and macOS),
-  and, through the review folder's own random name, in a path in another form (a file URL's
-  `%7E` short name or `c%3A` drive, an MSYS `/c/` or WSL `/mnt/c/` drive) that starts at a
-  drive, a root, a file URL or the long-path prefix, at the start of the text or right after a
-  space, a straight quote or backquote, a bracket, `<`, `=`, `:`, `,`, `;` or `|`, and holds
-  none of those within the 256 characters before the folder. That last pattern runs only on
-  text holding the folder's name, and each place it could start costs at most that bounded
-  scan. A finding's file inside the checkout becomes relative to it. Only this review's folder
-  is matched, where its name ends; other local paths a tool prints are published as written,
-  as is a model finding's text.
+  and, through the review folder's own random name right after a separator, in a path in
+  another form (a file URL's `%7E` short name or `c%3A` drive, an MSYS `/c/` or WSL `/mnt/c/`
+  drive) that starts at a drive, a root or a file URL, at the start of the text or right after
+  a space, a straight quote or backquote, a bracket or brace, `<` or `>`, `=`, `:`, `,`, `;`
+  or `|`, and holds none of those within the 256 characters before the folder; that pattern
+  runs only on text holding the folder's name, and each place it could start costs at most
+  that bounded scan. A match is a whole path and a whole folder name (not part of a longer
+  path, nor of `checkout2`, `checkout~1` or `checkout.old`), case-insensitively on Windows and
+  macOS only, and a file URL is always written `file:///<checkout>`. The forms are resolved
+  before the lanes run. A finding's file inside the checkout becomes relative to it; a
+  repository file whose name begins with `<checkout>` stays as it is. Only this review's
+  folder is matched, where its name ends; other local paths a tool prints are published as
+  written, as is a model finding's text.
 
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 

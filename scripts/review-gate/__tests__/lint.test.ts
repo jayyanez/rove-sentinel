@@ -432,8 +432,8 @@ describe('the review checkout in any form a tool prints it (1.21.3)', () => {
 
   it('names it by its own random folder whatever comes before it', () => {
     for (const [printed, expected] of [
-      ['at file:///C:/Users/example/APPDAT%7E1/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.js:3', 'at <checkout>/src/a.js:3'],
-      ['file:///c%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts', '<checkout>/src/a.ts'],
+      ['at file:///C:/Users/example/APPDAT%7E1/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.js:3', 'at file:///<checkout>/src/a.js:3'],
+      ['file:///c%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts', 'file:///<checkout>/src/a.ts'],
       ['/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts:1', '<checkout>/src/a.ts:1'],
       ['(/mnt/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts)', '(<checkout>/src/a.ts)'],
     ]) {
@@ -461,7 +461,7 @@ describe('the review checkout in any form a tool prints it (1.21.3)', () => {
 
   it('keeps a file URL\'s own slashes on POSIX, and ignores case on macOS', () => {
     const posix = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
-    expect(withCheckoutPaths({ findings: [{ title: 'file:///tmp/x/checkout/a.js' }] }, posix).findings[0].title).toBe('file://<checkout>/a.js');
+    expect(withCheckoutPaths({ findings: [{ title: 'file:///tmp/x/checkout/a.js' }] }, posix).findings[0].title).toBe('file:///<checkout>/a.js');
     const mac = checkoutPathPatterns('/tmp/x/checkout', { platform: 'darwin', resolve: () => '/tmp/x/checkout' });
     expect(withCheckoutPaths({ findings: [{ title: '/TMP/X/checkout/a.js' }] }, mac).findings[0].title).toBe('<checkout>/a.js');
   });
@@ -470,5 +470,45 @@ describe('the review checkout in any form a tool prints it (1.21.3)', () => {
     expect(() => checkoutPathPatterns('/tmp/x\uD800y/checkout', { platform: 'linux', resolve: () => '/tmp/x\uD800y/checkout' })).not.toThrow();
     const other = checkoutPathPatterns('/tmp/elsewhere/checkout', { platform: 'linux', resolve: () => '/tmp/elsewhere/checkout' });
     expect(withCheckoutPaths({ findings: [{ title: '/srv/elsewhere/checkout/a' }] }, other).findings[0].title).toBe('/srv/elsewhere/checkout/a');
+  });
+});
+
+describe('where a checkout path starts and ends (1.21.3)', () => {
+  const sentinelCheckout = (platform: string) => checkoutPathPatterns('/tmp/rove-review-Ab12Cd/checkout', { platform, resolve: () => '/tmp/rove-review-Ab12Cd/checkout' });
+  const run = (patterns: RegExp[], text: string, file = 'src/a.ts') => withCheckoutPaths({ findings: [{ title: text, file }] }, patterns).findings[0];
+
+  it('starts a path after a closing bracket, a brace or >, as after an opening one', () => {
+    const patterns = sentinelCheckout('linux');
+    for (const before of [')', ']', '>', '{', '}']) {
+      expect(run(patterns, `see${before}/mnt/c/x/rove-review-Ab12Cd/checkout/a`).title).toBe(`see${before}<checkout>/a`);
+    }
+  });
+
+  it('keeps case on Linux, for the random folder too', () => {
+    const patterns = sentinelCheckout('linux');
+    expect(run(patterns, '/mnt/c/x/rove-review-Ab12Cd/checkout/a').title).toBe('<checkout>/a');
+    expect(run(patterns, '/mnt/c/x/ROVE-REVIEW-AB12CD/checkout/a').title).toBe('/mnt/c/x/ROVE-REVIEW-AB12CD/checkout/a');
+  });
+
+  it('never takes part of a longer path or name', () => {
+    const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
+    expect(run(plain, '/backup/tmp/x/checkout/a').title).toBe('/backup/tmp/x/checkout/a');
+    expect(run(plain, 'file:///tmp/x/checkout/a').title).toBe('file:///<checkout>/a');
+    for (const longer of ['/tmp/x/checkout~1/a', '/tmp/x/checkout%20x/a', '/tmp/x/checkout.old/a']) {
+      expect(run(plain, longer).title).toBe(longer);
+    }
+    expect(run(sentinelCheckout('linux'), '/mnt/c/x/old-rove-review-Ab12Cd/checkout/a').title).toBe('/mnt/c/x/old-rove-review-Ab12Cd/checkout/a');
+  });
+
+  it('spells a file URL one way, whichever pattern matched it', () => {
+    const exact = run(sentinelCheckout('linux'), 'file:///tmp/rove-review-Ab12Cd/checkout/a').title;
+    const fallback = run(sentinelCheckout('linux'), 'file:///mnt/c/x/rove-review-Ab12Cd/checkout/a').title;
+    expect(exact).toBe('file:///<checkout>/a');
+    expect(fallback).toBe('file:///<checkout>/a');
+  });
+
+  it('leaves a repository file whose name begins with <checkout> as it is', () => {
+    expect(run(sentinelCheckout('linux'), 't', '<checkout>/notes.md').file).toBe('<checkout>/notes.md');
+    expect(run(sentinelCheckout('linux'), 't', '/tmp/rove-review-Ab12Cd/checkout/src/b.ts').file).toBe('src/b.ts');
   });
 });

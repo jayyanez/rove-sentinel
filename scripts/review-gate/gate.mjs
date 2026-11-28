@@ -1278,6 +1278,8 @@ async function settleFromReport(settle) {
   let operationError;
   let completedResult;
   try {
+    // The checkout's forms, resolved before the lanes run in it (1.21.3).
+    const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesSettled = await clock.time('deterministic-lanes', () => deterministicLanes({
       config: reviewPolicy.config,
       checkout: worktree.checkout,
@@ -1286,7 +1288,7 @@ async function settleFromReport(settle) {
       patch,
       baseSha,
       stateRoot: context.stateRoot,
-    })).then((value) => withCheckoutPaths(value, checkoutPathPatterns(worktree.checkout)))
+    })).then((value) => withCheckoutPaths(value, checkoutPatterns))
       .then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }));
     if (lanesSettled.status === 'rejected') {
       const laneCode = processTreeCleanupFailureCode(lanesSettled.reason) || null;
@@ -2251,6 +2253,8 @@ async function runGateWithLease({
       const startedAt = Date.parse(settledLanes.startedAt);
       clock.record('deterministic-lanes', Number.isFinite(startedAt) ? startedAt : Date.now(), settledLanes.ms ?? 0);
     }
+    // The checkout's forms, resolved before the lanes run in it (1.21.3).
+    const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesPromise = (settledLanes
       ? Promise.resolve(settledLanes.value)
       : clock.time('deterministic-lanes', () => deterministicLanes({
@@ -2261,7 +2265,7 @@ async function runGateWithLease({
         patch,
         baseSha,
         stateRoot: context.stateRoot,
-      }).then((value) => withCheckoutPaths(value, checkoutPathPatterns(worktree.checkout)))))
+      }).then((value) => withCheckoutPaths(value, checkoutPatterns))))
       .then(
       (value) => ({ status: 'fulfilled', value }),
       (reason) => ({ status: 'rejected', reason }),

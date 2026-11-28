@@ -70,7 +70,12 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const forms = new Set([checkout]);
   try { forms.add(resolve(checkout)); } catch {}
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const end = '(?![\\w+-]|\\.[\\w])';
+  // The folder's name ends here: not inside a longer name (checkout2,
+  // checkout~1, checkout%20x, checkout.old), but before a separator, a
+  // quote, a colon or the period that ends a sentence.
+  const end = '(?![\\w+~%-]|\\.[\\w])';
+  // A path starts here: not inside a longer path or word.
+  const start = '(?<![\\w.~%-])';
   const sources = new Set();
   // An absolute POSIX path keeps one separator of its own, so a file URL's
   // slashes stay (file://<checkout>).
@@ -92,23 +97,25 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const flags = platform === 'win32' || platform === 'darwin' ? 'gi' : 'g';
   const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map((source) => new RegExp(`${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
+    .map((source) => new RegExp(`${start}${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
   // Last, a path that ends in this review's own random folder and its
   // checkout, in a form the patterns above do not know: a URL's %7E short
   // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
-  // name is in every form, unencoded. The path starts at a drive, a root, a
-  // file URL or the long-path prefix, right after a space, a quote, a bracket,
-  // = or : (a PATH list), and holds none of those. Its prefix is bounded,
-  // and the pattern runs only on text that holds the random name, so a long
-  // message costs a bounded scan, not a quadratic one.
+  // name is in every form, unencoded, right after a separator. The path
+  // starts at a drive, a root or a file URL, at the start of the text or
+  // right after a space, a straight quote or backquote, a bracket or brace,
+  // < or >, =, :, a comma, ; or |, and holds none of those within the 256
+  // characters before the folder. It runs only on text that holds the
+  // folder's name, so a long message costs a bounded scan a start.
   const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
   const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
   if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
+    const separator = '(?:[\\\\/]|%2F|%5C)';
     const anyForm = new RegExp(
-      `(?<![^\\s"'\`(<\\[=:,;|])(?:file:/{2,3}|\\\\\\\\\\?\\\\)?(?:[A-Za-z](?::|%3A))?[\\\\/][^\\s"'\`()<>\\[\\]|,;=:]{0,256}?${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`,
-      'gi',
+      `(?<![^\\s"'\`()<>\\[\\]{}=:,;|])(?:file:/{2,3})?(?:[A-Za-z](?::|%3A))?${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
+      flags,
     );
-    anyForm.needle = parent.toLowerCase();
+    anyForm.needle = flags.includes('i') ? parent.toLowerCase() : parent;
     patterns.push(anyForm);
   }
   return patterns;
@@ -125,10 +132,15 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
  */
 export function withCheckoutPaths(result, patterns) {
   if (!result || !Array.isArray(result.findings) || !patterns.length) return result;
+  // The pattern's own flag says whether case counts.
+  const holds = (text, pattern) => (pattern.ignoreCase ? text.toLowerCase() : text).includes(pattern.needle);
   const clean = (value) => (typeof value === 'string'
-    ? patterns.reduce((text, pattern) => (pattern.needle && !text.toLowerCase().includes(pattern.needle)
+    ? patterns.reduce((text, pattern) => (pattern.needle && !holds(text, pattern)
       ? text
-      : text.replace(pattern, '<checkout>')), value)
+      : text.replace(pattern, (match) => (/^file:/i.test(match) ? 'file:///<checkout>' : '<checkout>'))), value)
+      // One spelling for a file URL, however many slashes the form kept, so
+      // the finding's identity does not depend on which pattern matched.
+      .replace(/file:\/{0,3}<checkout>/gi, 'file:///<checkout>')
     : value);
   return {
     ...result,
@@ -140,7 +152,9 @@ export function withCheckoutPaths(result, patterns) {
         reason: clean(finding.reason),
         scenario: clean(finding.scenario),
         proposed_test: clean(finding.proposed_test),
-        file: typeof file === 'string' && /^<checkout>[\\/]+/.test(file)
+        // Only a file the token replaced becomes relative: a repository file
+        // whose name begins with <checkout> stays as it is.
+        file: typeof file === 'string' && file !== finding.file && /^<checkout>[\\/]+/.test(file)
           ? file.replace(/^<checkout>[\\/]+/, '').replace(/\\/g, '/')
           : file,
       };
