@@ -443,6 +443,19 @@ describe('the review checkout in any form a tool prints it (1.21.3)', () => {
     expect(clean(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`)).toBe(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`);
   });
 
+  it('takes only the path, never the text before it, and scans a long message in bounded time', () => {
+    const at = (rest: string) => `/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout${rest}`;
+    expect(clean(`error:${at('/a.ts')}`)).toBe('error:<checkout>/a.ts');
+    expect(clean(`PATH=/x:${at('/bin')}`)).toBe('PATH=/x:<checkout>/bin');
+    expect(clean(`${at('/a.ts')}:${at('/b.ts')}`)).toBe('<checkout>/a.ts:<checkout>/b.ts');
+    // A megabyte of one unbroken word, without and with the folder's name in it.
+    const started = Date.now();
+    expect(clean('x'.repeat(1_000_000))).toBe('x'.repeat(1_000_000));
+    const long = `/c/${'y'.repeat(1_000_000)}/rove-review-Ab12Cd/checkoutX`;
+    expect(clean(long)).toBe(long);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it('keeps a file URL\'s own slashes on POSIX, and ignores case on macOS', () => {
     const posix = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
     expect(withCheckoutPaths({ findings: [{ title: 'file:///tmp/x/checkout/a.js' }] }, posix).findings[0].title).toBe('file://<checkout>/a.js');

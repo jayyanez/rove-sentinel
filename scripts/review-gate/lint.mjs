@@ -93,14 +93,23 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
     .map((source) => new RegExp(`${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
-  // Last, any path that ends in this review's own random folder and its
-  // checkout, whatever comes before it: a short or long name, a URL's
-  // %7E or c%3A, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random name
-  // is in every form, unencoded. The path runs back to the nearest space,
-  // quote or bracket.
-  const parent = path.basename(path.dirname(checkout.replace(/[\\/]+$/, '')));
-  if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && path.basename(checkout.replace(/[\\/]+$/, '')) === 'checkout') {
-    patterns.push(new RegExp(`[^\\s"'\`()<>|,;=]*${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`, 'gi'));
+  // Last, a path that ends in this review's own random folder and its
+  // checkout, in a form the patterns above do not know: a URL's %7E short
+  // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
+  // name is in every form, unencoded. The path starts at a drive, a root, a
+  // file URL or the long-path prefix, right after a space, a quote, a bracket,
+  // = or : (a PATH list), and holds no space or quote. Its prefix is bounded,
+  // and the pattern runs only on text that holds the random name, so a long
+  // message costs a bounded scan, not a quadratic one.
+  const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
+  if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
+    const anyForm = new RegExp(
+      `(?<![^\\s"'\`(<\\[=:,;|])(?:file:/{2,3}|\\\\\\\\\\?\\\\)?(?:[A-Za-z](?::|%3A))?[\\\\/][^\\s"'\`()<>|,;=:]{0,1024}?${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`,
+      'gi',
+    );
+    anyForm.needle = parent.toLowerCase();
+    patterns.push(anyForm);
   }
   return patterns;
 }
@@ -117,7 +126,9 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
 export function withCheckoutPaths(result, patterns) {
   if (!result || !Array.isArray(result.findings) || !patterns.length) return result;
   const clean = (value) => (typeof value === 'string'
-    ? patterns.reduce((text, pattern) => text.replace(pattern, '<checkout>'), value)
+    ? patterns.reduce((text, pattern) => (pattern.needle && !text.toLowerCase().includes(pattern.needle)
+      ? text
+      : text.replace(pattern, '<checkout>')), value)
     : value);
   return {
     ...result,
