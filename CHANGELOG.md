@@ -14,35 +14,31 @@ digest, so a branch's next review after the update is a new lineage.
   checkout is now named `<checkout>` in a lane finding's title, reason, scenario and proposed
   test. Only Sentinel's own checkout is matched: it is `rove-review-` and six random
   characters, then `checkout`, under the temporary folder, and that folder holds nothing but
-  the checkout and its owner record, so no other path ends in it and nothing beside it is named
-  `checkout…`. A match therefore starts at the path's root wherever the path sits in the text
-  (an option or a word glued before it, as in `-I/usr/…`, `-isystem/usr/…`, `/IC:\…` or
-  `profile:/…`, stays as printed), or at the start of a POSIX path that climbs to it through
-  `.` or `..` segments (`/home/…/../../tmp/…`, MSYS's and WSL's drives too) where that path is
-  delimited (as below), follows an option or a file URL's scheme; there a `/` option such as
-  `/I/home/…` reads as the path's first folder, as nothing tells the two apart. A match ends
-  before a letter, a digit, `_` or a character beyond ASCII. The checkout is matched in the
-  forms it is given and resolved in (a short or a long Windows name, macOS `/private`): each
-  character as printed or percent-encoded, its escapes in either case, as any encoder spells a
-  file URL (with brackets kept or encoded, `#` as `%23`); a separator `/`, `\`, JSON's doubled
-  or escaped one, `%2F` or `%5C`, up to eight in a run; a drive `C:`, `c%3A`, MSYS's `/c/` or
-  WSL's `/mnt/c/`; a UNC share, and the `\\?\` prefix; case-insensitively on Windows and macOS
-  only. A file URL's scheme (`file:` with up to twelve slashes, plain or JSON-escaped, and an
-  optional `localhost` in any case) is part of the match where a delimited path could start
-  (not after `/srv/` or `config.`), so the URL is always written `file:///<checkout>`; text no
-  pattern matched is left as written. Last, a path in a form neither spells (a short and a long
-  name mixed) is found by the folder's own name right after a separator: it starts at a drive,
-  a root or a file URL, at the start of the text, right after a space, a straight quote or
-  backquote, a bracket or brace, `<` or `>`, `=`, `:`, `,`, `;` or `|`, or glued to an option
-  (`-` or `--` and a letter with up to 15 more letters, digits, `_` or `-`, or `/` and up to 15
-  letters before a drive), and holds none of those, nor an encoded drive's `%3A`, within the
-  256 characters before the folder; an encoded drive may follow a URL path's separator
-  (`/c%3A/…`), and a drive after an option is followed by a backslash or written `c%3A`, so a
-  `PATH` list's `/bin:/c/…` is not read as an option and a drive. Every run in a pattern is
-  bounded, and every pattern runs only on text holding the folder's six random characters. The
-  forms are resolved before the lanes run. A finding's file inside the checkout becomes
-  relative to it; a repository file whose name begins with `<checkout>` stays as it is. Other
-  local paths a tool prints are published as written, as is a model finding's text.
+  the checkout and its owner record, so the folder's name followed by `checkout` is this
+  review's checkout wherever it appears. The text is read with its `%XX` escapes decoded, so a
+  file URL is read as any encoder spells it (brackets kept or encoded, `#` as `%23`, a letter
+  encoded, escapes in either case). The folder and `checkout` are found after a separator (`/`,
+  `\`, JSON's doubled or escaped one, `%2F` or `%5C`, with `.` segments or a folder and `..`
+  between them), and the path is taken back to where it starts: first the folders before it in
+  a form the checkout is given or resolved in (a short or a long Windows name, macOS
+  `/private`; a drive as `C:`, `c%3A`, MSYS's `/c/` or WSL's `/mnt/c/`; a UNC share), then any
+  path before those (the `\\?\` prefix, an alias such as `/proc/self/root`, folders it climbs
+  from through `..`). The path stops at the start of the text, a delimiter (a space, a tab, a
+  line break, a quote or backquote, `<`, `>`, `=`, `:`, `,`, `;` or `|`), an opening bracket it
+  does not close, or an option glued before it as a compiler prints one (`-I/usr/…`,
+  `-isystem/usr/…`, `-Wl,-L/usr/…`, `/IC:\…`, `/FoC:\…`), which stays as printed. It goes on
+  across the checkout's own drive letter where no known form spelled it, across a character a
+  `%XX` escape spelled, and across a space when what follows the space is a name and what
+  precedes it starts like a path (a folder with a space in its name), up to four spaces; there
+  a `/` option such as `/I/home/…` reads as the path's first folder, as nothing tells the two
+  apart. The folder's path is replaced as a prefix, so what follows `checkout` stays
+  (`<checkout>.old`), and a file URL's scheme before a delimited path is part of the match, so
+  the URL is always written `file:///<checkout>`; text that holds no match is left as written.
+  Case is ignored on Windows and macOS only. A path is taken back at most 2,048 characters and
+  never into an earlier match, so the work is linear in the text. The checkout's forms are
+  resolved before the lanes run. A finding's file inside the checkout becomes relative to it; a
+  repository file whose name begins with `<checkout>` stays as it is. Other local paths a tool
+  prints are published as written, as is a model finding's text.
 
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 

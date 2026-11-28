@@ -58,31 +58,76 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
 }
 
 /**
- * The review checkout in the forms a tool can print it (1.21.3).
+ * Text with its %XX escapes decoded where they spell UTF-8, and for each
+ * character of it where it starts and ends in the text as printed (1.21.3).
+ * Text without % is its own view.
+ */
+function decodedView(text) {
+  if (!text.includes('%')) return { view: text, from: null, to: null };
+  const characters = [];
+  const from = [];
+  const to = [];
+  for (let i = 0; i < text.length;) {
+    if (text[i] === '%' && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
+      const lead = parseInt(text.slice(i + 1, i + 3), 16);
+      const bytes = lead < 0x80 ? 1 : lead >= 0xC2 && lead < 0xE0 ? 2 : lead >= 0xE0 && lead < 0xF0 ? 3 : lead >= 0xF0 && lead < 0xF5 ? 4 : 0;
+      const encoded = text.slice(i, i + 3 * bytes);
+      if (bytes && encoded.length === 3 * bytes && /^(?:%[0-9A-Fa-f]{2})+$/.test(encoded)) {
+        let decoded = null;
+        try { decoded = decodeURIComponent(encoded); } catch { /* not UTF-8: kept as printed */ }
+        if (decoded !== null) {
+          for (let k = 0; k < decoded.length; k += 1) {
+            characters.push(decoded[k]);
+            from.push(i);
+            to.push(i + encoded.length);
+          }
+          i += encoded.length;
+          continue;
+        }
+      }
+    }
+    characters.push(text[i]);
+    from.push(i);
+    to.push(i + 1);
+    i += 1;
+  }
+  return { view: characters.join(''), from, to };
+}
+
+/**
+ * The review checkout's matcher (1.21.3): one, for Sentinel's own checkout,
+ * or none for any other.
  *
- * Only Sentinel's own checkout is matched. createDetachedWorktree makes it
- * <temporary folder>/rove-review-XXXXXX/checkout, the six characters random
- * and that folder holding nothing but the checkout and owner.json: no other
- * path ends in it, and nothing beside it is named checkout-something. So a
- * match needs no boundary before it. It starts at the path's root, wherever
- * the path sits in the text (an option or a word glued before it stays as
- * printed), or at the start of a POSIX path that climbs to it through . or
- * .. segments, and ends before a name's character (a letter, a digit, _ or
- * one beyond ASCII). Any other checkout gets no patterns.
- *
- * One exact pattern a form the checkout is given or resolved in (a short or a
- * long Windows name, macOS /private): each character as printed or
- * percent-encoded, its escapes in either case, as any encoder spells it
- * (encodeURI, Node's pathToFileURL, a URL that keeps brackets); a separator
- * /, \, JSON's doubled or escaped one, %2F or %5C, up to eight in a run; a
- * drive C:, c%3A, MSYS's /c/ or WSL's /mnt/c/; case ignored on Windows and
- * macOS only. A file URL's scheme (file:, up to twelve slashes, an optional
- * localhost in any case) is part of the match
- * where a delimited path could start, so the URL is written one way:
- * file:///<checkout>. Last, a pattern for a form those do not know (a short
- * and a long name mixed): see anyForm below. Every run is bounded and every
- * pattern runs only on text that holds the folder's six random characters,
- * so a long message costs a bounded scan a place.
+ * createDetachedWorktree makes the checkout <temporary folder>/
+ * rove-review-XXXXXX/checkout, the six characters random and that folder
+ * holding nothing but the checkout and owner.json, so the folder's name
+ * followed by checkout names this review's checkout wherever it appears. The
+ * matcher reads a copy of the text with its %XX escapes decoded (a file URL
+ * as any encoder spells it). It finds the folder's name and checkout after a
+ * separator (/, \, JSON's doubled or escaped one, %2F, %5C, up to eight in a
+ * run, with . segments or a folder and .. between them), and replaces that
+ * path as a prefix: what follows checkout stays as printed, so a name beside
+ * it reads as one (<checkout>.old) and nothing of the folder's path is ever
+ * left. It takes the path back to where it starts: first
+ * the folders before it in a form the checkout is given or resolved in (a
+ * short or long Windows name, macOS /private; a drive as C:, c%3A, MSYS's /c/
+ * or WSL's /mnt/c/), then whatever path comes before those (the \\?\ prefix,
+ * an alias such as /proc/self/root, folders it climbs from through ..). The
+ * path stops at the start of the text, a delimiter (a space, a tab, a line
+ * break, a quote or backquote, <, >, =, :, a comma, ; or |), an opening
+ * bracket it does not close, or an option glued before it as a compiler
+ * prints one (- or -- and a letter with up to 15 more letters, digits, _ or
+ * -, or / and up to 15 letters before a drive, after anything but a path's
+ * own characters). It goes on across the checkout's own drive letter when no
+ * form spelled it, and across a space when what follows the space is a name
+ * and what precedes it starts like a path (a folder with a space in its
+ * name), up to four times; a / option before such a path reads as its first
+ * folder, since nothing tells the two apart. A file URL's scheme before a
+ * delimited path is part of the match. The match, mapped back to the text as
+ * printed, becomes <checkout>, or file:///<checkout> for a file URL. Case is
+ * ignored on Windows and macOS only. A path is taken back at most 2,048
+ * characters and never into an earlier match, so the work is linear in the
+ * text.
  */
 export function checkoutPathPatterns(checkout, { platform = process.platform, resolve = (target) => realpathSync.native(target) } = {}) {
   if (typeof checkout !== 'string') return [];
@@ -91,75 +136,157 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   if (segments[segments.length - 1] !== 'checkout' || !/^rove-review-[A-Za-z0-9]{6}$/.test(folder)) return [];
   const forms = new Set([checkout]);
   try { forms.add(resolve(checkout)); } catch {}
-  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Windows and macOS ignore case in file names by default.
-  const flags = platform === 'win32' || platform === 'darwin' ? 'gi' : 'g';
-  const hexDigit = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
-  const hex = (byte) => `%${[...byte.toString(16).toUpperCase().padStart(2, '0')].map(hexDigit).join('')}`;
-  const utf8 = new TextEncoder();
-  // A character as printed or percent-encoded; no encoder encodes a letter or a digit.
-  const character = (c) => (/[A-Za-z0-9]/.test(c) ? c : `(?:${escape(c)}|${[...utf8.encode(c)].map(hex).join('')})`);
-  const name = (segment) => [...segment].map(character).join('');
-  const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
-  // Up to eight: a separator JSON-escaped three times.
-  const separators = `${separator}{1,8}`;
-  const end = '(?![\\w\\u0080-\\uFFFF])';
-  // Delimited: at the start of the text or right after a space, a straight
-  // quote or backquote, a bracket or brace, < or >, =, :, a comma, ; or |.
-  const delimited = '(?<![^\\s"\'`()<>\\[\\]{}=:,;|])';
-  const localhost = '[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]';
-  const fileScheme = `${delimited}[Ff][Ii][Ll][Ee]:(?:${separator}{0,12}${localhost}(?=${separator}))?${separator}{0,12}`;
-  // Up to 256 characters of a path holding no delimiter, nor an encoded drive's %3A.
-  const pathRun = `(?:(?!%3[Aa])[^\\s"'\`()<>\\[\\]{}|,;=:]){0,256}?`;
-  // Glued to an option, as a compiler prints a path: - or -- and a letter
-  // with up to 15 more letters, digits, _ or - (-I/usr/..., -isystem/usr/...,
-  // -Wl,-L/usr/...), or / and up to 15 letters before a drive (/IC:\...,
-  // /FoC:\...), the option itself starting after anything but a path's own
-  // characters.
-  const option = `(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z](?::|%3[Aa]))`;
-  // A POSIX path that climbs to the checkout through . or .. segments
-  // (/home/example/proj/../../tmp/...), delimited or after an option, is matched
-  // from its own start, so nothing of the folders it climbs from is left; it
-  // begins with a separator, or with . as a relative path does. A / option
-  // is read as a path's first folder there (/I/home/example/../../tmp/...),
-  // since nothing tells the two apart.
-  const climb = `(?:(?:${separator}|\\.)(?:${pathRun}${separator})?)?\\.{1,2}(?=${separator})`;
-  const root = (first) => {
-    const drive = /^([A-Za-z]):$/.exec(first);
-    if (!drive) return name(first);
-    const letter = `[${drive[1].toUpperCase()}${drive[1].toLowerCase()}]`;
-    // MSYS's /c/ and WSL's /mnt/c/ are POSIX paths, which may climb too.
-    return `(?:${letter}(?::|%3[Aa])|(?:(?:${delimited}|${option})${climb})?${separators}(?:mnt${separators})?${letter}(?=${separator}))`;
-  };
-  const sources = new Set();
-  for (const form of forms) {
-    const [first, ...rest] = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
-    // An absolute POSIX or UNC path begins with its separators.
-    const body = rest.map(name).join(separators);
-    sources.add(first === ''
-      ? `(?:${fileScheme}(?:${climb})?|(?:${delimited}|${option})${climb})?${separators}${body}`
-      : `(?:${fileScheme})?${root(first)}${separators}${body}`);
-  }
-  const needle = flags.includes('i') ? folder.slice(-6).toLowerCase() : folder.slice(-6);
-  const patterns = [...sources]
-    .sort((a, b) => b.length - a.length)
-    .map((source) => Object.assign(new RegExp(`${source}${end}`, flags), { needle }));
-  // Last, a path in a form the patterns above do not know, found by the
-  // folder's name right after a separator. It starts at a drive, a root or a
-  // file URL, delimited or glued to an option as a compiler prints one, and
-  // holds no delimiter, nor an encoded drive's %3A, within the 256 characters
-  // before the folder (so /Ic%3A%5C... is read as the option /I and the drive
-  // c%3A, not as a path from its first slash). A drive after an option is
-  // followed by a backslash or written c%3A, so a PATH list's /bin:/c/... is
-  // not read as the option /bi and the drive n:. An encoded drive may follow
-  // a URL path's separator (/c%3A/...).
-  const encodedDrive = `${separators}[A-Za-z]%3[Aa]`;
-  const anyForm = new RegExp(
-    `(?:(?:${fileScheme}|${delimited})(?:[A-Za-z](?::|%3[Aa])|${encodedDrive})?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa])|${encodedDrive})?)${separator}(?:${pathRun}${separator})?${name(folder)}${separators}checkout${end}`,
-    flags,
+  const ignoreCase = platform === 'win32' || platform === 'darwin';
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const run = '[\\\\/]{1,8}';
+  const joint = `${run}(?:\\.${run}){0,4}`;
+  const anchor = new RegExp(
+    `${joint}${escape(folder)}(?:${run}(?:\\.|[^\\\\/\\s]{1,64}${run}\\.\\.)(?=[\\\\/])){0,8}${run}checkout`,
+    ignoreCase ? 'gi' : 'g',
   );
-  patterns.push(Object.assign(anyForm, { needle }));
-  return patterns;
+  const drives = new Set();
+  const prefixes = [];
+  for (const form of forms) {
+    const [first, ...rest] = form.replace(/[\\/]+$/, '').split(/[\\/]+/).slice(0, -2);
+    if (first === undefined || (first === '' && !rest.length)) continue;
+    const drive = /^([A-Za-z]):$/.exec(first);
+    let root = first === '' ? run : escape(first);
+    if (drive) {
+      drives.add(drive[1].toLowerCase());
+      const letter = `[${drive[1].toUpperCase()}${drive[1].toLowerCase()}]`;
+      root = `(?:${letter}:|${run}(?:mnt${run})?${letter}(?=[\\\\/]))`;
+    }
+    const body = rest.map(escape).join(joint);
+    const source = first === '' ? `${root}${body}` : `${root}${rest.length ? `${joint}${body}` : ''}`;
+    prefixes.push(new RegExp(`${source}$`, ignoreCase ? 'i' : ''));
+  }
+  const needle = ignoreCase ? folder.slice(-6).toLowerCase() : folder.slice(-6);
+  const holds = (text) => (ignoreCase ? text.toLowerCase() : text).includes(needle);
+  const stops = ' \t\r\n"\'`<>=:,;|';
+  const closers = { ')': '(', ']': '[', '}': '{' };
+  const ownCharacter = /[\w.~%/\\-]/;
+  // An option glued to the path that starts at i.
+  const optionEndsAt = (view, i, bound) => {
+    let k = i;
+    while (k > bound && i - k < 17 && /[\w-]/.test(view[k - 1])) k -= 1;
+    if (/^--?[A-Za-z][\w-]*$/.test(view.slice(k, i)) && (k === 0 || !ownCharacter.test(view[k - 1]))) return true;
+    if (!/[A-Za-z]/.test(view[i] ?? '') || view[i + 1] !== ':') return false;
+    let m = i;
+    while (m > bound && i - m < 15 && /[A-Za-z]/.test(view[m - 1])) m -= 1;
+    return m < i && view[m - 1] === '/' && (m - 1 === 0 || !ownCharacter.test(view[m - 2]));
+  };
+  // The checkout's own drive letter before the path that starts at i.
+  const driveBefore = (view, i, bound) => view[i - 1] === ':' && /[\\/]/.test(view[i] ?? '') && i - 2 >= bound
+    && drives.has((view[i - 2] ?? '').toLowerCase())
+    && (i - 2 === 0 || !/[\w.~%-]/.test(view[i - 3]) || optionEndsAt(view, i - 2, bound));
+  // A character a %XX escape spelled is part of a URL's path, never a
+  // delimiter or a bracket of the text around it.
+  const openerBefore = (view, closer, bound, encoded) => {
+    let depth = 0;
+    for (let j = closer; j >= bound; j -= 1) {
+      const c = view[j];
+      if (encoded(j)) continue;
+      if (c === '\n' || c === '\r') return -1;
+      if (c === view[closer]) depth += 1;
+      else if (c === closers[view[closer]] && --depth === 0) return j;
+    }
+    return -1;
+  };
+  // A path that starts with a name, after a space: its folder's name holds the space.
+  const namedStart = (view, i) => !/[\\/.~]/.test(view[i]) && !(/[A-Za-z]/.test(view[i]) && view[i + 1] === ':');
+  // Within the spaces left, a word before this space starts like a path, the
+  // words between it and the space all of one name (brackets in a word closed
+  // within it).
+  const pathBefore = (view, space, bound, budget, encoded) => {
+    let end = space;
+    for (let n = 0; n < budget; n += 1) {
+      let t = end;
+      while (t > bound) {
+        const c = view[t - 1];
+        if (encoded(t - 1)) { t -= 1; continue; }
+        if (closers[c]) {
+          const opener = openerBefore(view, t - 1, bound, encoded);
+          if (opener < 0) break;
+          t = opener;
+          continue;
+        }
+        if (stops.includes(c) || '([{'.includes(c)) break;
+        t -= 1;
+      }
+      if (t === end) return false;
+      if (/^(?:--?[A-Za-z][\w-]{0,15})?(?:[\\/]|\.{1,2}[\\/]|~)/.test(view.slice(t, end))) return true;
+      if (t <= bound || view[t - 1] !== ' ') return false;
+      end = t - 1;
+    }
+    return false;
+  };
+  const walkBack = (view, start, bound, rooted, encoded) => {
+    let i = start;
+    let spaces = 0;
+    while (i > bound) {
+      if (optionEndsAt(view, i, bound)) break;
+      const c = view[i - 1];
+      if (c === ':' && !rooted && driveBefore(view, i, bound)) {
+        i -= 2;
+        rooted = true;
+        continue;
+      }
+      if (encoded(i - 1)) {
+        i -= 1;
+        continue;
+      }
+      if (c === ':') break;
+      if (closers[c]) {
+        const opener = openerBefore(view, i - 1, bound, encoded);
+        if (opener < 0) break;
+        i = opener;
+        continue;
+      }
+      if ('([{'.includes(c)) break;
+      if (c === ' ' && spaces < 4 && namedStart(view, i) && pathBefore(view, i - 1, bound, 4 - spaces, encoded)) {
+        spaces += 1;
+        i -= 1;
+        continue;
+      }
+      if (stops.includes(c)) break;
+      i -= 1;
+    }
+    return i;
+  };
+  const schemeBefore = (view, s, floor) => s - 5 >= floor && view.slice(s - 5, s).toLowerCase() === 'file:'
+    && (s - 5 === 0 || /[\s"'`()<>[\]{}=:,;|]/.test(view[s - 6]));
+  const clean = (text) => {
+    if (!text.includes('%') && !holds(text)) return text;
+    const { view, from, to } = decodedView(text);
+    if (!holds(view)) return text;
+    const encoded = from ? (j) => to[j] - from[j] > 1 : () => false;
+    const pieces = [];
+    let last = 0;
+    let floor = 0;
+    for (const match of view.matchAll(anchor)) {
+      const a = match.index;
+      const b = a + match[0].length;
+      if (a < floor) continue;
+      const bound = Math.max(floor, a - 2048);
+      const window = view.slice(Math.max(bound, a - 1024), a);
+      let length = 0;
+      for (const prefix of prefixes) {
+        const found = prefix.exec(window);
+        if (found && found[0].length > length) length = found[0].length;
+      }
+      let s = walkBack(view, a - length, bound, length > 0 || !prefixes.length, encoded);
+      const scheme = schemeBefore(view, s, floor);
+      if (scheme) s -= 5;
+      pieces.push(text.slice(last, from ? from[s] : s), scheme ? 'file:///<checkout>' : '<checkout>');
+      last = to ? to[b - 1] : b;
+      floor = b;
+    }
+    if (!pieces.length) return text;
+    pieces.push(text.slice(last));
+    return pieces.join('');
+  };
+  return [{ needle, ignoreCase, clean }];
 }
 
 /**
@@ -171,19 +298,9 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
  * file inside the checkout becomes relative to it. Other local paths are left
  * as the tool printed them. Pure.
  */
-export function withCheckoutPaths(result, patterns) {
-  if (!result || !Array.isArray(result.findings) || !patterns.length) return result;
-  // The pattern's own flag says whether case counts.
-  const holds = (text, pattern) => (pattern.ignoreCase ? text.toLowerCase() : text).includes(pattern.needle);
-  const clean = (value) => (typeof value === 'string'
-    ? patterns.reduce((text, pattern) => (pattern.needle && !holds(text, pattern)
-      ? text
-      // A pattern's match holds a file URL's scheme, so the URL has one
-      // spelling whichever pattern matched it, and the finding's identity
-      // does not depend on which one did; text no pattern matched is left
-      // as the tool wrote it.
-      : text.replace(pattern, (match) => (/^file:/i.test(match) ? 'file:///<checkout>' : '<checkout>'))), value)
-    : value);
+export function withCheckoutPaths(result, matchers) {
+  if (!result || !Array.isArray(result.findings) || !matchers.length) return result;
+  const clean = (value) => (typeof value === 'string' ? matchers.reduce((text, matcher) => matcher.clean(text), value) : value);
   return {
     ...result,
     findings: result.findings.map((finding) => {

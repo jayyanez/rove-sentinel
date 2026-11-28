@@ -419,7 +419,7 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [`${win.toLowerCase()}\\a.ts`, '<checkout>\\a.ts'],
       [JSON.stringify(`${win}\\a`), '"<checkout>\\\\a"'],
       [JSON.stringify(`${winShort}\\a`), '"<checkout>\\\\a"'],
-      [`could not read \\\\?\\${win}\\Cargo.toml`, 'could not read \\\\?\\<checkout>\\Cargo.toml'],
+      [`could not read \\\\?\\${win}\\Cargo.toml`, 'could not read <checkout>\\Cargo.toml'],
       [`cannot open ${win}.`, 'cannot open <checkout>.'],
     ]) {
       expect(clean(windows(), printed)).toBe(expected);
@@ -489,8 +489,9 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     // A separator JSON-escaped three times.
     const thrice = JSON.stringify(JSON.stringify(JSON.stringify(`${win}\\a`)));
     expect(clean(windows(), thrice)).not.toMatch(/example|Ab12Cd/);
-    for (const kept of [`${linux}2/a`, `${linux}\u00e9/a`, `${linux}_x`]) {
-      expect(clean(posix(), kept)).toBe(kept);
+    // The folder's path is replaced as a prefix: what follows checkout stays.
+    for (const suffix of ['2/a', '\u00e9/a', '_x']) {
+      expect(clean(posix(), `${linux}${suffix}`)).toBe(`<checkout>${suffix}`);
     }
     const msys = '/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout';
     expect(clean(windows(), `PATH=/usr/bin:/bin:${msys}/.bin`)).toBe('PATH=/usr/bin:/bin:<checkout>/.bin');
@@ -526,6 +527,38 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     expect(clean(posix(), '/srv/x/rove-review-Zz99Yy/checkout/a')).toBe('/srv/x/rove-review-Zz99Yy/checkout/a');
   });
 
+  it('takes the whole path, whatever comes before or between the parts it knows', () => {
+    // The long-path prefix: the same title with it and without it, and a file inside it relative.
+    expect(clean(windows(), `could not read \\\\?\\${win}\\a.rs`)).toBe(clean(windows(), `could not read ${win}\\a.rs`));
+    expect(withCheckoutPaths({ findings: [{ title: 't', file: `\\\\?\\${win}\\src\\b.rs` }] }, windows()).findings[0].file).toBe('src/b.rs');
+    // An alias before a known form, and . or a folder and .. between the folder and checkout.
+    expect(clean(posix(), `at /proc/self/root${linux}/a`)).toBe('at <checkout>/a');
+    expect(clean(posix(), 'at /tmp/rove-review-Ab12Cd/./checkout/a')).toBe('at <checkout>/a');
+    expect(clean(posix(), 'at /tmp/rove-review-Ab12Cd/x/../checkout/a')).toBe('at <checkout>/a');
+    // A climb from a folder whose name holds spaces or brackets, quoted or not.
+    expect(clean(posix(), `"/home/example user/proj/../../..${linux}/a"`)).toBe('"<checkout>/a"');
+    for (const printed of [
+      `at /home/example user/proj/../../..${linux}/a`,
+      `at /home/example [x]/../..${linux}/a`,
+      `at '/home/example user/a b/../../../..${linux}/a'`,
+    ]) {
+      expect(clean(posix(), printed)).not.toMatch(/example|Ab12Cd/);
+    }
+    // A word before the space that does not start like a path stays.
+    expect(clean(posix(), `cannot find proj/../..${linux}/a`)).toBe('cannot find <checkout>/a');
+    // A letter of the random folder percent-encoded, as a URL may.
+    expect(clean(windows(), 'file:///C:/Users/example/AppData/Local/Temp/2/rove%2Dreview-%41b12Cd/checkout/a')).toBe('file:///<checkout>/a');
+    // A character's UTF-8 escapes in another case than the folder's own, on Windows.
+    const cafe = String.raw`C:\Users\example\AppData\Local\Temp\caf\u00e9 [x]\rove-review-Ab12Cd\checkout`;
+    expect(clean(windows(cafe, cafe), 'at file:///C:/Users/example/AppData/Local/Temp/CAF%C3%89%20[x]/rove-review-Ab12Cd/checkout/a')).toBe('at file:///<checkout>/a');
+    // Twelve JSON-escaped slashes after a file URL's scheme.
+    expect(clean(windows(), `file:${'\\/'.repeat(12)}C:\\/Users\\/example\\/AppData\\/Local\\/Temp\\/2\\/rove-review-Ab12Cd\\/checkout\\/a`)).toBe('file:///<checkout>\\/a');
+    // A name beside the checkout reads as one, with nothing of the folder's path left.
+    for (const suffix of ['.old/a', '-x/a', '~1/a', '+x', '%']) {
+      expect(clean(posix(), `${linux}${suffix}`)).toBe(`<checkout>${suffix}`);
+    }
+  });
+
   it('gives a finding the same title whichever round\'s checkout it quoted, and nothing of the folder', () => {
     const other = (text: string) => text.replace(/Ab12Cd/g, 'Zz99Yy');
     for (const sample of [
@@ -556,8 +589,17 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [windows(), `${'%5C'.repeat(300_000)}Ab12Cd`],
       [posix(), `${' /a/..'.repeat(160_000)}/Ab12Cd`],
       [posix(), `${' /c%3A'.repeat(160_000)}/Ab12Cd`],
+      [posix(), `${'%C3%A9'.repeat(160_000)}/Ab12Cd`],
     ]) {
       expect(clean(patterns, text)).toBe(text);
+    }
+    // Many matches, each with a long path, unclosed brackets or spaced words before it.
+    for (const text of [
+      `${'a'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500),
+      `${']'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500),
+      `${' /a b'.repeat(400)}/rove-review-Ab12Cd/checkout `.repeat(500),
+    ]) {
+      expect(clean(posix(), text)).not.toMatch(/Ab12Cd/);
     }
     expect(Date.now() - started).toBeLessThan(5_000);
   });
