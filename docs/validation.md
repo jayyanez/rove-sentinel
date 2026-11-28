@@ -18,8 +18,10 @@ share, also after `\\?\UNC\` and in a file URL; starts at the path's root after 
 slashes, `error:`, a `PATH=` list, a path joined by `:`, brackets, braces, `<` and options
 (`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `/I`, `/Fo`), and after a `PATH` list's `/bin:`
 or a linker's `/OUT:` and `/LIBPATH:`; starts a path that climbs to it through `.` and `..`
-at that path's own start (after a space, `-I`, a file URL's scheme, a relative `../..`, and on
-macOS through `/private`); reads a separator JSON-escaped three times; ends before `%2F` but
+at that path's own start (after a space, `-I`, a file URL's scheme, a relative `../..`, a
+single `/..` or `/.` after the root, on macOS through `/private`, and to MSYS's and WSL's
+drives on Windows, whose separators may repeat or be JSON-escaped); reads a separator
+JSON-escaped three times; ends before `%2F` but
 not inside `checkout2`, `checkouté` or `checkout_x`; finds a short and a long name mixed by
 the folder's own name (after `-I`, `/I`, `/Ic%3A`, `[-isystem`, in a Node `%7E` URL, a WSL
 `PATH` list and a URL path's `/c%3A/` without a scheme) but not

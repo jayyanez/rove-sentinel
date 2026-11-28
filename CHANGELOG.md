@@ -18,8 +18,9 @@ digest, so a branch's next review after the update is a new lineage.
   named `checkout…`. A match therefore starts at the path's root wherever the path sits in
   the text (an option or a word glued before it, as in `-I/usr/…`, `-isystem/usr/…`,
   `/IC:\…` or `profile:/…`, stays as printed), or at the start of a POSIX path that climbs
-  to it through `.` or `..` segments (`/home/…/../../tmp/…`), and ends before a letter, a
-  digit, `_` or a character beyond ASCII. The checkout is matched in the forms it is given
+  to it through `.` or `..` segments (`/home/…/../../tmp/…`, MSYS's and WSL's drives too;
+  there a `/` option such as `/I/home/…` reads as the path's first folder, as nothing tells
+  the two apart), and ends before a letter, a digit, `_` or a character beyond ASCII. The checkout is matched in the forms it is given
   and resolved in (a short or a long Windows name, macOS `/private`): each character as
   printed or percent-encoded, its escapes in either case, as any encoder spells a file URL
   (with brackets kept or encoded, `#` as `%23`); a separator `/`, `\`, JSON's doubled or

@@ -120,13 +120,16 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // A POSIX path that climbs to the checkout through . or .. segments
   // (/home/example/proj/../../tmp/...), delimited or after an option, is matched
   // from its own start, so nothing of the folders it climbs from is left; it
-  // begins with a separator, or with . as a relative path does.
-  const climb = `(?:(?:${separator}|\\.)${pathRun}${separator})?\\.{1,2}(?=${separator})`;
+  // begins with a separator, or with . as a relative path does. A / option
+  // is read as a path's first folder there (/I/home/example/../../tmp/...),
+  // since nothing tells the two apart.
+  const climb = `(?:(?:${separator}|\\.)(?:${pathRun}${separator})?)?\\.{1,2}(?=${separator})`;
   const root = (first) => {
     const drive = /^([A-Za-z]):$/.exec(first);
     if (!drive) return name(first);
     const letter = `[${drive[1].toUpperCase()}${drive[1].toLowerCase()}]`;
-    return `(?:${letter}(?::|%3[Aa])|${separator}(?:mnt${separator})?${letter}(?=${separator}))`;
+    // MSYS's /c/ and WSL's /mnt/c/ are POSIX paths, which may climb too.
+    return `(?:${letter}(?::|%3[Aa])|(?:(?:${delimited}|${option})${climb})?${separators}(?:mnt${separators})?${letter}(?=${separator}))`;
   };
   const sources = new Set();
   for (const form of forms) {

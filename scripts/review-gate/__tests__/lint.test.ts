@@ -479,6 +479,8 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [`-I/home/example/proj/../..${linux}/i`, '-I<checkout>/i'],
       [`file:///home/example/./../..${linux}/a`, 'file:///<checkout>/a'],
       [`../..${linux}/a`, '<checkout>/a'],
+      [`at /..${linux}/a`, 'at <checkout>/a'],
+      [`-I/.${linux}/a`, '-I<checkout>/a'],
     ]) {
       expect(clean(posix(), printed)).toBe(expected);
     }
@@ -492,6 +494,11 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     }
     const msys = '/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout';
     expect(clean(windows(), `PATH=/usr/bin:/bin:${msys}/.bin`)).toBe('PATH=/usr/bin:/bin:<checkout>/.bin');
+    // MSYS's and WSL's drives are POSIX paths: they may climb, and repeat their separators.
+    expect(clean(windows(), `/home/example/../../mnt${msys}/a`)).toBe('<checkout>/a');
+    expect(clean(windows(), `-I/home/example/..${msys}/a`)).toBe('-I<checkout>/a');
+    expect(clean(windows(), `//mnt/${msys.replace(/\//g, '//')}//a`)).toBe('<checkout>//a');
+    expect(clean(windows(), JSON.stringify(`${msys}/a`).replace(/\//g, '\\/'))).toBe('"<checkout>\\/a"');
     expect(clean(windows(), `link /OUT:${msys}/a.exe /LIBPATH:${msys}/lib`)).toBe('link /OUT:<checkout>/a.exe /LIBPATH:<checkout>/lib');
     expect(clean(windows(), `cl /I${win}\\inc /Fo${winShort}\\x.obj`)).toBe('cl /I<checkout>\\inc /Fo<checkout>\\x.obj');
   });
