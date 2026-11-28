@@ -58,86 +58,88 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
 }
 
 /**
- * The forms a tool can print the review checkout in (1.21.3): as given and as
- * the filesystem resolves it (a short or long Windows name, macOS /private),
- * with either separator, doubled backslashes as in JSON, or percent-encoded
- * as in a file URL. One pattern a form, longest first, each ending where the
- * folder name ends. Only this exact, per-review folder is matched: a general
- * search for local paths misses forms and hides ordinary text.
+ * The review checkout in the forms a tool can print it (1.21.3).
+ *
+ * Only Sentinel's own checkout is matched. createDetachedWorktree makes it
+ * <temporary folder>/rove-review-XXXXXX/checkout, the six characters random
+ * and that folder holding nothing but the checkout and owner.json: no other
+ * path ends in it, and nothing beside it is named checkout-something. So a
+ * match needs no boundary before it. It starts at the path's root, wherever
+ * the path sits in the text (an option or a word glued before it stays as
+ * printed), and ends before a name's character (a letter, a digit, _ or one
+ * beyond ASCII). Any other checkout gets no patterns.
+ *
+ * One exact pattern a form the checkout is given or resolved in (a short or a
+ * long Windows name, macOS /private): each character as printed or
+ * percent-encoded, its escapes in either case, as any encoder spells it
+ * (encodeURI, Node's pathToFileURL, a URL that keeps brackets); a separator
+ * /, \, JSON's doubled or escaped one, %2F or %5C; a drive C:, c%3A, MSYS's
+ * /c/ or WSL's /mnt/c/; case ignored on Windows and macOS only. A file URL's
+ * scheme (file:, any slashes, an optional localhost) is part of the match
+ * where a delimited path could start, so the URL is written one way:
+ * file:///<checkout>. Last, a pattern for a form those do not know (a short
+ * and a long name mixed): see anyForm below. Every run is bounded and every
+ * pattern runs only on text that holds the folder's six random characters,
+ * so a long message costs a bounded scan a place.
  */
 export function checkoutPathPatterns(checkout, { platform = process.platform, resolve = (target) => realpathSync.native(target) } = {}) {
-  if (typeof checkout !== 'string' || !checkout) return [];
+  if (typeof checkout !== 'string') return [];
+  const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const folder = segments.length >= 2 ? segments[segments.length - 2] : '';
+  if (segments[segments.length - 1] !== 'checkout' || !/^rove-review-[A-Za-z0-9]{6}$/.test(folder)) return [];
   const forms = new Set([checkout]);
   try { forms.add(resolve(checkout)); } catch {}
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // The folder's name ends here: not inside a longer name (checkout2,
-  // checkout~1, checkout%20x, checkout.old), but before a separator (or a
-  // URL's escaped one, %2F or %5C), a quote, a colon or the period that ends
-  // a sentence.
-  const end = '(?![\\w+~-]|%(?!2[Ff]|5[Cc])|\\.[\\w])';
-  // Where a path, or the file URL that holds it, starts. Delimited: at the
-  // start of the text or right after a space, a straight quote or backquote,
-  // a bracket or brace, < or >, =, :, a comma, ; or |.
-  const delimited = '(?<![^\\s"\'`()<>\\[\\]{}=:,;|])';
-  // Or glued to an option, as a compiler prints a path: a word of up to 16
-  // letters after - or -- (-I/usr/..., -isystem/usr/..., -Wl,-L/usr/...), or
-  // after / and before a drive (/IC:\..., /FoC:\...); the option itself
-  // starts after anything but a path's own characters. Each quantifier is
-  // bounded, so the check costs the same at every place in a long text.
-  const option = '(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z]:)';
-  // A file URL's scheme, delimited, with however many slashes it kept (or
-  // JSON's escaped ones), is part of the match, so the URL comes out one
-  // way: file:///<checkout>.
-  const scheme = `${delimited}[Ff][Ii][Ll][Ee]:[\\\\/]{0,6}`;
-  // A path in one of the forms above starts anywhere outside a longer path or
-  // word (after the \\?\ prefix too), or glued to an option.
-  const start = `(?:(?<![\\w.~%-])|${option})`;
-  // A URL's escapes read the same in either case (%7E, %7e), whatever case
-  // the file system gives the name's own letters.
-  const anyCase = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
-  const escapesAnyCase = (source) => source.replace(/%([0-9A-F])([0-9A-F])/g, (_, high, low) => `%${anyCase(high)}${anyCase(low)}`);
-  const sources = new Set();
-  // An absolute POSIX path begins with a separator of its own.
-  const joined = (parts, separator) => (parts[0] === ''
-    ? `[\\\\/]${parts.slice(1).map(escape).join(separator)}`
-    : parts.map(escape).join(separator));
-  for (const form of forms) {
-    const parts = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
-    if (parts.filter(Boolean).length < 2) continue;
-    sources.add(joined(parts, '[\\\\/]+'));
-    try {
-      const encoded = parts.map((part) => encodeURI(part));
-      if (encoded.join('/') !== parts.join('/')) sources.add(escapesAnyCase(joined(encoded, '/')));
-    } catch {
-      // A name encodeURI cannot encode (a lone surrogate) has no URL form.
-    }
-  }
   // Windows and macOS ignore case in file names by default.
   const flags = platform === 'win32' || platform === 'darwin' ? 'gi' : 'g';
+  const hexDigit = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
+  const hex = (byte) => `%${[...byte.toString(16).toUpperCase().padStart(2, '0')].map(hexDigit).join('')}`;
+  const utf8 = new TextEncoder();
+  // A character as printed or percent-encoded; no encoder encodes a letter or a digit.
+  const character = (c) => (/[A-Za-z0-9]/.test(c) ? c : `(?:${escape(c)}|${[...utf8.encode(c)].map(hex).join('')})`);
+  const name = (segment) => [...segment].map(character).join('');
+  const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
+  const separators = `${separator}{1,4}`;
+  const end = '(?![\\w\\u0080-\\uFFFF])';
+  // Delimited: at the start of the text or right after a space, a straight
+  // quote or backquote, a bracket or brace, < or >, =, :, a comma, ; or |.
+  const delimited = '(?<![^\\s"\'`()<>\\[\\]{}=:,;|])';
+  const fileScheme = `${delimited}[Ff][Ii][Ll][Ee]:(?:${separator}{0,6}localhost(?=${separator}))?${separator}{0,6}`;
+  const root = (first) => {
+    const drive = /^([A-Za-z]):$/.exec(first);
+    if (!drive) return name(first);
+    const letter = `[${drive[1].toUpperCase()}${drive[1].toLowerCase()}]`;
+    return `(?:${letter}(?::|%3[Aa])|${separator}(?:mnt${separator})?${letter}(?=${separator}))`;
+  };
+  const sources = new Set();
+  for (const form of forms) {
+    const [first, ...rest] = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
+    // An absolute POSIX or UNC path begins with its separators.
+    const body = rest.map(name).join(separators);
+    sources.add(first === '' ? `${separators}${body}` : `${root(first)}${separators}${body}`);
+  }
+  const needle = flags.includes('i') ? folder.slice(-6).toLowerCase() : folder.slice(-6);
   const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map((source) => new RegExp(`(?:${scheme}|${start})${source}${end}`, flags));
-  // Last, a path that ends in this review's own random folder and its
-  // checkout, in a form the patterns above do not know: a URL's %7E short
-  // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
-  // name is in every form, unencoded, right after a separator. The path
-  // starts at a drive, a root or a file URL, delimited or glued to an option
-  // as above, and holds no delimiter within the 256 characters before the
-  // folder. A drive after an option is followed by a backslash (/IC:\...) or
+    .map((source) => Object.assign(new RegExp(`(?:${fileScheme})?${source}${end}`, flags), { needle }));
+  // Last, a path in a form the patterns above do not know, found by the
+  // folder's name right after a separator. It starts at a drive, a root or a
+  // file URL, delimited or glued to an option as a compiler prints one, and
+  // holds no delimiter, nor an encoded drive's %3A, within the 256 characters
+  // before the folder (so /Ic%3A%5C... is read as the option /I and the drive
+  // c%3A, not as a path from its first slash). An option is - or -- and a
+  // letter with up to 15 more letters, digits, _ or - (-I/usr/...,
+  // -isystem/usr/..., -Wl,-L/usr/...), or / and up to 15 letters before a
+  // drive (/IC:\..., /FoC:\...), itself starting after anything but a path's
+  // own characters. A drive after an option is followed by a backslash or
   // written c%3A, so a PATH list's /bin:/c/... is not read as the option /bi
-  // and the drive n:. It runs only on text that holds the folder's
-  // name, so a long message costs a bounded scan a start.
-  const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
-  const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
-  if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
-    const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
-    const anyForm = new RegExp(
-      `(?:(?:${scheme}|${delimited})(?:[A-Za-z](?::|%3[Aa]))?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa]))?)${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
-      flags,
-    );
-    anyForm.needle = flags.includes('i') ? parent.toLowerCase() : parent;
-    patterns.push(anyForm);
-  }
+  // and the drive n:.
+  const option = `(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z](?::|%3[Aa]))`;
+  const anyForm = new RegExp(
+    `(?:(?:${fileScheme}|${delimited})(?:[A-Za-z](?::|%3[Aa]))?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa]))?)${separator}(?:(?:(?!%3[Aa])[^\\s"'\`()<>\\[\\]{}|,;=:]){0,256}?${separator})?${name(folder)}${separators}checkout${end}`,
+    flags,
+  );
+  patterns.push(Object.assign(anyForm, { needle }));
   return patterns;
 }
 

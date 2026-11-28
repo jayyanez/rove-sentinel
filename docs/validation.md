@@ -2,37 +2,34 @@
 
 ## 1.21.3 a lane finding names the review checkout by a token — 2026-11-27
 
-Deterministic tests, each failing without its fix: `lint.test.ts` names the checkout by its
-token in the forms it is given and resolved in (a forward-slash import, another case, JSON's
-doubled backslashes, the long-path prefix with a resolved name holding a space, a
-percent-encoded file URL, a sentence ending after it) and in every text field; through the
-review folder's random name in a Node file URL's `%7E` short name, an LSP `c%3A` URL, an MSYS
-`/c/` and a WSL `/mnt/c/` path, taking only the path (after `error:`, in a `PATH=` list, two
-paths joined by `:`) and scanning a megabyte of one word, and of many places a path could start,
-in bounded time (an earlier form of that pattern, with an open prefix, took 19 s on 160,000
-characters); makes a file inside it relative and leaves a sibling folder, another local path and
-a relative path as printed; keeps a POSIX file URL's slashes; matches case on Windows and macOS
-only; does not throw on a name a URL cannot encode; and builds no pattern for a top-level folder
-or a random-folder pattern for another folder. `lint.test.ts` also starts a path after a closing
-bracket, a brace or `>`; keeps case on Linux for the random folder too; never takes part of a
-longer path or name (a path inside another, `checkout~1`, `checkout%20x`, `checkout.old`, a
-folder ending in the random name); spells a file URL one way whichever pattern matched;
-leaves a repository file named `<checkout>/…` as it is; writes a file URL only where a pattern
-matched one (not after `profile:`, `Makefile:`, `/srv/file:`, `config.file:` or
-`C:\tools\file:`, nor in a literal `file://<checkout>`) and with JSON's escaped slashes; takes a
-path glued to an option (`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `--sysroot`, and before a
-drive `/I`, `/Fo` and `[-isystem`, in the exact form and an unresolved short name, and a URL's
-`c%3A` drive after `-I`) the same way
-in two rounds' checkouts, but not after a one-letter folder nor an option inside a word or a
-path, nor a `PATH` list's `/bin:` or a linker's `/OUT:` and `/LIBPATH:` as an option and a
-drive, and 60,000 spaced options or 250,000 dense ones before the folder's name in bounded
-time; and reads a URL's escapes in either case while keeping a name's letters' case on Linux,
-with an escaped `%2F` or `%5C` ending the folder's name. `gate.test.ts` names the checkout by its
-token in a real `runGate` round's report and comment with the file relative.
+Deterministic tests, each failing without its fix. `lint.test.ts` builds patterns only for
+Sentinel's own checkout (none for another folder, a three-character random name or a
+top-level folder); names it in every text field and makes a file inside it relative, leaving a
+repository file named `<checkout>/…` and another local path as printed; reads the forms it is
+given and resolved in (a forward-slash import, a short name, another case, JSON's doubled
+backslashes, the `\\?\` prefix, a sentence ending after it, macOS's `/private` and case), and
+keeps case on Linux; reads a file URL as encoders spell it for a temporary folder holding
+`[`, `]`, `#` and a space (encodeURI, brackets and `#` encoded, brackets kept, escapes in
+lower case, `FILE://localhost/`, JSON's escaped slashes) and writes it `file:///<checkout>`,
+but not a `file:` after `/srv/`, `config.` or `profile:` nor a literal `file://<checkout>`;
+reads a drive as `C:`, `c%3A`, MSYS's `/c/` and WSL's `/mnt/c/`, fully encoded too, and a UNC
+share, also after `\\?\UNC\` and in a file URL; starts at the path's root after a run of
+slashes, `error:`, a `PATH=` list, a path joined by `:`, brackets, braces, `<` and options
+(`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `/I`, `/Fo`), and after a `PATH` list's `/bin:`
+or a linker's `/OUT:` and `/LIBPATH:`; ends before `%2F` but not inside `checkout2`,
+`checkouté` or `checkout_x`; finds a short and a long name mixed by the folder's own name
+(after `-I`, `/I`, `/Ic%3A`, `[-isystem`, in a Node `%7E` URL and a WSL `PATH` list) but not
+another case on Linux or another review's folder; gives six forms the same title with two
+rounds' checkouts and none of the folder or user name; does not throw on a name a URL cannot
+encode; and scans eight adversarial megabytes (one word, slashes, repeated folder names,
+dense and spaced options, brackets, schemes, escaped separators) in bounded time (an earlier
+form of the fallback, with an open prefix, took 19 s on 160,000 characters). `gate.test.ts`
+names the checkout by its token in a real `runGate` round's report and comment with the file
+relative, and keeps a finding's key the same with two rounds' checkouts.
 `settleDeferrals.test.ts` keeps a lane finding quoting each round's checkout the same finding:
 persisting in the next round, and a deferral of it applied by a settlement whose lanes run in
 another checkout (it fails without either call site's wrapper). A live probe on Windows with
-Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,192 tests passed in 42 files
+Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,187 tests passed in 42 files
 on Windows on the development host, and the package smoke passed (`rove-sentinel@1.21.3`).
 
 ## 1.21.2 three watcher fixes — 2026-11-27

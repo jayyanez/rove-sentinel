@@ -204,7 +204,7 @@ describe('a lane finding that quotes the review checkout (1.21.3)', () => {
         checkoutPathPatterns(checkout, { platform: 'linux', resolve: () => checkout })).findings;
       return findingKey(finding);
     };
-    expect(keyFor('/tmp/rove-review-AAA/checkout')).toBe(keyFor('/tmp/rove-review-BBB/checkout'));
+    expect(keyFor('/tmp/rove-review-AAAAAA/checkout')).toBe(keyFor('/tmp/rove-review-BBBBBB/checkout'));
   });
 });
 

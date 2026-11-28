@@ -386,206 +386,156 @@ describe('deterministic lanes', () => {
 });
 
 describe('the review checkout in a lane finding (1.21.3)', () => {
-  const checkout = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout`;
-  // The filesystem resolves it to a long name with a space, as a user name can be.
-  const patterns = checkoutPathPatterns(checkout, { platform: 'win32', resolve: () => String.raw`C:\Users\Example User\AppData\Local\Temp\2\rove-review-AbC\checkout` });
-  const finding = (fields: Record<string, string>) => withCheckoutPaths({ lanes: [], findings: [{ title: 't', reason: 'r', scenario: 's', proposed_test: 'p', file: 'src/a.ts', ...fields }] }, patterns).findings[0];
+  // Sentinel's own checkout: <temporary folder>/rove-review-<six random characters>/checkout.
+  const win = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+  const winShort = String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+  const linux = '/tmp/rove-review-Ab12Cd/checkout';
+  const windows = (given = winShort, resolved = win) => checkoutPathPatterns(given, { platform: 'win32', resolve: () => resolved });
+  const posix = (platform = 'linux', given = linux, resolved = given) => checkoutPathPatterns(given, { platform, resolve: () => resolved });
+  const clean = (patterns: RegExp[], text: string) => withCheckoutPaths({ findings: [{ title: text }] }, patterns).findings[0].title;
+  const forward = (text: string) => text.replace(/\\/g, '/');
 
-  it('names the checkout by its token in every form a tool prints it', () => {
+  it('matches only Sentinel\'s own checkout, a folder no other path ends in', () => {
+    for (const other of ['/tmp/x/checkout', '/tmp/rove-review-AbC/checkout', '/tmp/rove-review-Ab12Cd/other', '/checkout', '']) {
+      expect(checkoutPathPatterns(other, { platform: 'linux', resolve: () => other })).toEqual([]);
+    }
+    expect(posix().length).toBeGreaterThan(0);
+  });
+
+  it('names it in every text field, and makes a file inside it relative', () => {
+    const [finding] = withCheckoutPaths({ lanes: [], findings: [{ title: `${win}\\a.ts`, reason: `${win}\\b.ts`, scenario: `${win}\\c.ts`, proposed_test: `${win}\\d.ts`, file: `${win}\\src\\lib\\b.ts` }] }, windows()).findings;
+    expect(finding).toMatchObject({ title: '<checkout>\\a.ts', reason: '<checkout>\\b.ts', scenario: '<checkout>\\c.ts', proposed_test: '<checkout>\\d.ts', file: 'src/lib/b.ts' });
+    const file = (value: string) => withCheckoutPaths({ findings: [{ title: 't', file: value }] }, posix()).findings[0].file;
+    expect(file('src/lib/b.ts')).toBe('src/lib/b.ts');
+    // A repository file whose name begins with <checkout> stays as it is.
+    expect(file('<checkout>/notes.md')).toBe('<checkout>/notes.md');
+    expect(clean(windows(), String.raw`C:\Users\example\.cargo\registry\x.rs`)).toBe(String.raw`C:\Users\example\.cargo\registry\x.rs`);
+  });
+
+  it('reads the forms it is given and resolved in, with any separator, ignoring case only where the system does', () => {
     for (const [printed, expected] of [
-      [String.raw`import("C:/Users/example/AppData/Local/Temp/2/rove-review-AbC/checkout/src/a").A`, 'import("<checkout>/src/a").A'],
-      [String.raw`c:\users\EXAMPLE\appdata\local\temp\2\rove-review-abc\checkout\src\a.ts`, String.raw`<checkout>\src\a.ts`],
-      [String.raw`"C:\\Users\\example\\AppData\\Local\\Temp\\2\\rove-review-AbC\\checkout\\a"`, String.raw`"<checkout>\\a"`],
-      [String.raw`couldn't read \\?\C:\Users\Example User\AppData\Local\Temp\2\rove-review-AbC\checkout\Cargo.toml`, String.raw`couldn't read \\?\<checkout>\Cargo.toml`],
-      ['at file:///C:/Users/Example%20User/AppData/Local/Temp/2/rove-review-AbC/checkout/src/a.js:3', 'at file:///<checkout>/src/a.js:3'],
-      [String.raw`cannot open C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout.`, 'cannot open <checkout>.'],
+      [`import("${forward(win)}/src/a").A`, 'import("<checkout>/src/a").A'],
+      [`${winShort}\\a.ts`, '<checkout>\\a.ts'],
+      [`${win.toLowerCase()}\\a.ts`, '<checkout>\\a.ts'],
+      [JSON.stringify(`${win}\\a`), '"<checkout>\\\\a"'],
+      [JSON.stringify(`${winShort}\\a`), '"<checkout>\\\\a"'],
+      [`could not read \\\\?\\${win}\\Cargo.toml`, 'could not read \\\\?\\<checkout>\\Cargo.toml'],
+      [`cannot open ${win}.`, 'cannot open <checkout>.'],
     ]) {
-      expect(finding({ title: printed }).title).toBe(expected);
+      expect(clean(windows(), printed)).toBe(expected);
     }
-    // Text, reason, scenario and proposed test alike.
-    expect(finding({ reason: `${checkout}\\b.ts`, scenario: `${checkout}\\c.ts`, proposed_test: `${checkout}\\d.ts` })).toMatchObject({ reason: String.raw`<checkout>\b.ts`, scenario: String.raw`<checkout>\c.ts`, proposed_test: String.raw`<checkout>\d.ts` });
+    // macOS resolves /var to /private/var and ignores case; Linux keeps it, for the folder too.
+    const mac = posix('darwin', '/var/folders/ab/T/rove-review-Ab12Cd/checkout', '/private/var/folders/ab/T/rove-review-Ab12Cd/checkout');
+    expect(clean(mac, '/private/var/folders/ab/T/rove-review-Ab12Cd/checkout/a and /VAR/folders/ab/T/rove-review-ab12cd/checkout/b')).toBe('<checkout>/a and <checkout>/b');
+    expect(clean(posix(), '/tmp/rove-review-ab12cd/checkout/a')).toBe('/tmp/rove-review-ab12cd/checkout/a');
   });
 
-  it('makes a file inside the checkout relative to it, and leaves everything else as printed', () => {
-    expect(finding({ file: String.raw`${checkout}\src\lib\b.ts` }).file).toBe('src/lib/b.ts');
-    expect(finding({ file: 'src/lib/b.ts' }).file).toBe('src/lib/b.ts');
-    for (const other of [String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout2\x`, String.raw`C:\Users\example\.cargo\registry\x.rs`, 'checkout/src/a.ts']) {
-      expect(finding({ title: other }).title).toBe(other);
+  it('reads a file URL as any encoder spells it, and writes it one way', () => {
+    const odd = String.raw`C:\Users\example\AppData\Local\Temp\a[1]#b c\rove-review-Ab12Cd\checkout`;
+    const patterns = windows(odd, odd);
+    for (const url of [
+      encodeURI(`file:///${forward(odd)}/x.ts`),
+      'file:///C:/Users/example/AppData/Local/Temp/a%5B1%5D%23b%20c/rove-review-Ab12Cd/checkout/x.ts',
+      'file:///C:/Users/example/AppData/Local/Temp/a[1]%23b%20c/rove-review-Ab12Cd/checkout/x.ts',
+      'file:///c%3a/Users/example/AppData/Local/Temp/a%5b1%5d%23b%20c/rove-review-Ab12Cd/checkout/x.ts',
+      'FILE://localhost/C:/Users/example/AppData/Local/Temp/a[1]%23b%20c/rove-review-Ab12Cd/checkout/x.ts',
+      'file:\\/\\/\\/C:\\/Users\\/example\\/AppData\\/Local\\/Temp\\/a[1]#b c\\/rove-review-Ab12Cd\\/checkout/x.ts',
+    ]) {
+      expect(clean(patterns, `at ${url}:3`)).toBe('at file:///<checkout>/x.ts:3');
+    }
+    expect(clean(patterns, `${odd}\\x.ts`)).toBe('<checkout>\\x.ts');
+    expect(clean(posix(), 'file://localhost/tmp/rove-review-Ab12Cd/checkout/a')).toBe('file:///<checkout>/a');
+    expect(clean(posix(), 'FILE:////tmp/rove-review-Ab12Cd/checkout/a')).toBe('file:///<checkout>/a');
+    // A scheme is one only where a delimited path could start; text no pattern matched is kept.
+    expect(clean(posix(), `PATH=/srv/file:${linux}/.bin:/usr/bin`)).toBe('PATH=/srv/file:<checkout>/.bin:/usr/bin');
+    expect(clean(posix(), `config.file:${linux}/a.json`)).toBe('config.file:<checkout>/a.json');
+    expect(clean(windows(), `profile:${win}\\x and see file://<checkout>/a`)).toBe('profile:<checkout>\\x and see file://<checkout>/a');
+  });
+
+  it('reads a drive as Windows, a URL, MSYS and WSL write it, and a UNC share', () => {
+    const tail = 'Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/a';
+    for (const printed of [`C:/${tail}`, `c%3A/${tail}`, `/c/${tail}`, `/mnt/c/${tail}`, `c%3A%5C${tail.replace(/\//g, '%5C')}`]) {
+      expect(clean(windows(), printed)).toMatch(/^<checkout>(\/|%5C)a$/);
+    }
+    const share = String.raw`\\server\share\tmp\rove-review-Ab12Cd\checkout`;
+    for (const printed of [`${share}\\a`, `\\\\?\\UNC${share.slice(1)}\\a`, 'file://server/share/tmp/rove-review-Ab12Cd/checkout/a', '//server/share/tmp/rove-review-Ab12Cd/checkout/a']) {
+      expect(clean(windows(share, share), printed)).toMatch(/<checkout>[\\/]a$/);
     }
   });
 
-  it('matches case only where the filesystem ignores it, and never a top-level folder alone', () => {
-    const posix = checkoutPathPatterns('/tmp/rove-review-AbC/checkout', { platform: 'linux', resolve: () => '/private/tmp/rove-review-AbC/checkout' });
-    const clean = (text: string) => withCheckoutPaths({ findings: [{ title: text }] }, posix).findings[0].title;
-    expect(clean('/private/tmp/rove-review-AbC/checkout/a and /tmp/rove-review-AbC/checkout/b')).toBe('<checkout>/a and <checkout>/b');
-    expect(clean('/tmp/rove-review-abc/checkout/a')).toBe('/tmp/rove-review-abc/checkout/a');
-    expect(checkoutPathPatterns('/checkout', { platform: 'linux', resolve: () => '/checkout' })).toEqual([]);
-    expect(checkoutPathPatterns('', { platform: 'linux' })).toEqual([]);
-  });
-});
-
-describe('the review checkout in any form a tool prints it (1.21.3)', () => {
-  // Sentinel's own folder: rove-review- and six random characters.
-  const checkout = String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout`;
-  const patterns = checkoutPathPatterns(checkout, { platform: 'win32', resolve: () => checkout });
-  const clean = (text: string) => withCheckoutPaths({ findings: [{ title: text }] }, patterns).findings[0].title;
-
-  it('names it by its own random folder whatever comes before it', () => {
+  it('starts at the path\'s root wherever it sits, and ends before a name\'s character', () => {
     for (const [printed, expected] of [
-      ['at file:///C:/Users/example/APPDAT%7E1/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.js:3', 'at file:///<checkout>/src/a.js:3'],
-      ['file:///c%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts', 'file:///<checkout>/src/a.ts'],
-      ['/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts:1', '<checkout>/src/a.ts:1'],
-      ['(/mnt/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts)', '(<checkout>/src/a.ts)'],
+      [`/${linux}/a`, '<checkout>/a'],
+      [`see //${linux}/a`, 'see <checkout>/a'],
+      [`error:${linux}/a.ts:1:2`, 'error:<checkout>/a.ts:1:2'],
+      [`PATH=/x:${linux}/bin`, 'PATH=/x:<checkout>/bin'],
+      [`${linux}/a.ts:${linux}/b.ts`, '<checkout>/a.ts:<checkout>/b.ts'],
+      [`(${linux}/a) [${linux}/b] {${linux}} <${linux}>`, '(<checkout>/a) [<checkout>/b] {<checkout>} <<checkout>>'],
+      [`-I${linux}/i -isystem${linux}/i -Wl,-L${linux}/l [-I${linux}] x:-I${linux}`, '-I<checkout>/i -isystem<checkout>/i -Wl,-L<checkout>/l [-I<checkout>] x:-I<checkout>'],
+      [`${linux}%2Fa`, '<checkout>%2Fa'],
     ]) {
-      expect(clean(printed)).toBe(expected);
+      expect(clean(posix(), printed)).toBe(expected);
     }
-    // Another folder of the same temporary folder is not this review's.
-    expect(clean(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`)).toBe(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`);
-  });
-
-  it('takes only the path, never the text before it, and scans a long message in bounded time', () => {
-    const at = (rest: string) => `/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout${rest}`;
-    expect(clean(`error:${at('/a.ts')}`)).toBe('error:<checkout>/a.ts');
-    expect(clean(`PATH=/x:${at('/bin')}`)).toBe('PATH=/x:<checkout>/bin');
-    expect(clean(`${at('/a.ts')}:${at('/b.ts')}`)).toBe('<checkout>/a.ts:<checkout>/b.ts');
-    // A megabyte of one unbroken word, without and with the folder's name in it.
-    const started = Date.now();
-    expect(clean('x'.repeat(1_000_000))).toBe('x'.repeat(1_000_000));
-    const long = `/c/${'y'.repeat(1_000_000)}/rove-review-Ab12Cd/checkoutX`;
-    expect(clean(long)).toBe(long);
-    // Many places a path could start, each before the folder's name.
-    const starts = `${'[/zzzzzzzzzz'.repeat(70_000)}rove-review-Ab12Cd`;
-    expect(clean(starts)).toBe(starts);
-    expect(Date.now() - started).toBeLessThan(2_000);
-  });
-
-  it('keeps a file URL\'s own slashes on POSIX, and ignores case on macOS', () => {
-    const posix = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
-    expect(withCheckoutPaths({ findings: [{ title: 'file:///tmp/x/checkout/a.js' }] }, posix).findings[0].title).toBe('file:///<checkout>/a.js');
-    const mac = checkoutPathPatterns('/tmp/x/checkout', { platform: 'darwin', resolve: () => '/tmp/x/checkout' });
-    expect(withCheckoutPaths({ findings: [{ title: '/TMP/X/checkout/a.js' }] }, mac).findings[0].title).toBe('<checkout>/a.js');
-  });
-
-  it('builds patterns for a name a URL cannot encode, and no random-folder pattern for any other folder', () => {
-    expect(() => checkoutPathPatterns('/tmp/x\uD800y/checkout', { platform: 'linux', resolve: () => '/tmp/x\uD800y/checkout' })).not.toThrow();
-    const other = checkoutPathPatterns('/tmp/elsewhere/checkout', { platform: 'linux', resolve: () => '/tmp/elsewhere/checkout' });
-    expect(withCheckoutPaths({ findings: [{ title: '/srv/elsewhere/checkout/a' }] }, other).findings[0].title).toBe('/srv/elsewhere/checkout/a');
-  });
-});
-
-describe('where a checkout path starts and ends (1.21.3)', () => {
-  const sentinelCheckout = (platform: string) => checkoutPathPatterns('/tmp/rove-review-Ab12Cd/checkout', { platform, resolve: () => '/tmp/rove-review-Ab12Cd/checkout' });
-  const run = (patterns: RegExp[], text: string, file = 'src/a.ts') => withCheckoutPaths({ findings: [{ title: text, file }] }, patterns).findings[0];
-
-  it('starts a path after a closing bracket, a brace or >, as after an opening one', () => {
-    const patterns = sentinelCheckout('linux');
-    for (const before of [')', ']', '>', '{', '}']) {
-      expect(run(patterns, `see${before}/mnt/c/x/rove-review-Ab12Cd/checkout/a`).title).toBe(`see${before}<checkout>/a`);
+    for (const kept of [`${linux}2/a`, `${linux}\u00e9/a`, `${linux}_x`]) {
+      expect(clean(posix(), kept)).toBe(kept);
     }
-  });
-
-  it('keeps case on Linux, for the random folder too', () => {
-    const patterns = sentinelCheckout('linux');
-    expect(run(patterns, '/mnt/c/x/rove-review-Ab12Cd/checkout/a').title).toBe('<checkout>/a');
-    expect(run(patterns, '/mnt/c/x/ROVE-REVIEW-AB12CD/checkout/a').title).toBe('/mnt/c/x/ROVE-REVIEW-AB12CD/checkout/a');
-  });
-
-  it('never takes part of a longer path or name', () => {
-    const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
-    expect(run(plain, '/backup/tmp/x/checkout/a').title).toBe('/backup/tmp/x/checkout/a');
-    expect(run(plain, 'file:///tmp/x/checkout/a').title).toBe('file:///<checkout>/a');
-    for (const longer of ['/tmp/x/checkout~1/a', '/tmp/x/checkout%20x/a', '/tmp/x/checkout.old/a']) {
-      expect(run(plain, longer).title).toBe(longer);
-    }
-    expect(run(sentinelCheckout('linux'), '/mnt/c/x/old-rove-review-Ab12Cd/checkout/a').title).toBe('/mnt/c/x/old-rove-review-Ab12Cd/checkout/a');
-  });
-
-  it('spells a file URL one way, whichever pattern matched it', () => {
-    const exact = run(sentinelCheckout('linux'), 'file:///tmp/rove-review-Ab12Cd/checkout/a').title;
-    const fallback = run(sentinelCheckout('linux'), 'file:///mnt/c/x/rove-review-Ab12Cd/checkout/a').title;
-    expect(exact).toBe('file:///<checkout>/a');
-    expect(fallback).toBe('file:///<checkout>/a');
-  });
-
-  it('leaves a repository file whose name begins with <checkout> as it is', () => {
-    expect(run(sentinelCheckout('linux'), 't', '<checkout>/notes.md').file).toBe('<checkout>/notes.md');
-    expect(run(sentinelCheckout('linux'), 't', '/tmp/rove-review-Ab12Cd/checkout/src/b.ts').file).toBe('src/b.ts');
-  });
-
-  const windowsCheckout = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-Ab12Cd\checkout`;
-  const windows = () => checkoutPathPatterns(windowsCheckout, { platform: 'win32', resolve: () => windowsCheckout });
-
-  it('writes a file URL only where a pattern matched one, never after a word or in text it did not match', () => {
-    expect(run(windows(), `profile:${windowsCheckout}\\x`).title).toBe('profile:<checkout>\\x');
-    expect(run(windows(), `Makefile:${windowsCheckout}\\x`).title).toBe('Makefile:<checkout>\\x');
-    expect(run(windows(), 'see file://<checkout>/a and FILE:<checkout>').title).toBe('see file://<checkout>/a and FILE:<checkout>');
-    expect(run(sentinelCheckout('linux'), 'FILE:///tmp/rove-review-Ab12Cd/checkout/a').title).toBe('file:///<checkout>/a');
-    // A scheme starts where a path could: not after a path's own characters.
-    const linux = '/tmp/rove-review-Ab12Cd/checkout';
-    expect(run(sentinelCheckout('linux'), `PATH=/srv/file:${linux}/.bin:/usr/bin`).title).toBe('PATH=/srv/file:<checkout>/.bin:/usr/bin');
-    expect(run(sentinelCheckout('linux'), `config.file:${linux}/a.json`).title).toBe('config.file:<checkout>/a.json');
-    expect(run(windows(), `C:\\tools\\file:${windowsCheckout}\\bin`).title).toBe('C:\\tools\\file:<checkout>\\bin');
-    // JSON's escaped slashes are a file URL's slashes too.
-    expect(run(sentinelCheckout('linux'), '"file:\\/\\/\\/tmp\\/rove-review-Ab12Cd\\/checkout\\/a.ts"').title).toBe('"file:///<checkout>\\/a.ts"');
-  });
-
-  it('takes a path glued to an option, as a compiler prints one, the same in every round', () => {
-    const other = (platform: string) => checkoutPathPatterns('/tmp/rove-review-Zz99Yy/checkout', { platform, resolve: () => '/tmp/rove-review-Zz99Yy/checkout' });
-    for (const [printed, expected] of [
-      ['-I/tmp/rove-review-Ab12Cd/checkout/include', '-I<checkout>/include'],
-      ['gcc -I/mnt/c/x/rove-review-Ab12Cd/checkout/include -o x', 'gcc -I<checkout>/include -o x'],
-      ['-isystem/tmp/rove-review-Ab12Cd/checkout/i', '-isystem<checkout>/i'],
-      ['-Wl,-L/tmp/rove-review-Ab12Cd/checkout/lib', '-Wl,-L<checkout>/lib'],
-      ['[-I/tmp/rove-review-Ab12Cd/checkout/i]', '[-I<checkout>/i]'],
-      ['x:-I/tmp/rove-review-Ab12Cd/checkout/i', 'x:-I<checkout>/i'],
-      ['--sysroot/tmp/rove-review-Ab12Cd/checkout/s', '--sysroot<checkout>/s'],
-    ]) {
-      expect(run(sentinelCheckout('linux'), printed).title).toBe(expected);
-      expect(run(other('linux'), printed.replace(/Ab12Cd/g, 'Zz99Yy')).title).toBe(expected);
-    }
-    const otherWindows = windowsCheckout.replace('Ab12Cd', 'Zz99Yy');
-    const windows2 = checkoutPathPatterns(otherWindows, { platform: 'win32', resolve: () => otherWindows });
-    for (const [checkout, patterns] of [[windowsCheckout, windows()], [otherWindows, windows2]] as const) {
-      // The exact form, and the random folder's (a short name that was not resolved).
-      for (const path of [checkout, checkout.replace('AppData', 'APPDAT~1')]) {
-        expect(run(patterns, `cl /I${path}\\inc`).title).toBe('cl /I<checkout>\\inc');
-        expect(run(patterns, `/Fo${path}\\x.obj`).title).toBe('/Fo<checkout>\\x.obj');
-        expect(run(patterns, `[-isystem${path}\\inc]`).title).toBe('[-isystem<checkout>\\inc]');
-      }
-      // A URL's encoded drive after an option.
-      const encoded = checkout.replace('AppData', 'APPDAT~1').replace(/\\/g, '%5C').replace('C:', 'c%3A');
-      expect(run(patterns, `-I${encoded}%5Cinc`).title).toBe('-I<checkout>%5Cinc');
-    }
-    expect(run(sentinelCheckout('linux'), '-IC%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/inc').title).toBe('-I<checkout>/inc');
-    // Not a one-letter folder before a POSIX path, nor an option inside a word or a path.
-    const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
-    for (const kept of [' /b/tmp/x/checkout/a', 'x-I/tmp/x/checkout/a', '/a/-b/tmp/x/checkout/a', 'see the-docs/tmp/x/checkout/a']) {
-      expect(run(plain, kept).title).toBe(kept);
-    }
-    // A PATH list's /bin: or a linker's /OUT: is not an option glued to a drive.
     const msys = '/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout';
-    expect(run(windows(), `PATH=/usr/bin:/bin:${msys}/node_modules/.bin`).title).toBe('PATH=/usr/bin:/bin:<checkout>/node_modules/.bin');
-    expect(run(sentinelCheckout('linux'), `PATH=/bin:/mnt${msys}/bin`).title).toBe('PATH=/bin:<checkout>/bin');
-    expect(run(windows(), `link /OUT:${msys}/a.exe /LIBPATH:${msys}/lib`).title).toBe('link /OUT:<checkout>/a.exe /LIBPATH:<checkout>/lib');
-    // Many options before the folder's name cost a bounded check each.
-    const started = Date.now();
-    for (const options of [`${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`, `${'+-a/'.repeat(250_000)}rove-review-Ab12Cd`]) {
-      expect(run(sentinelCheckout('linux'), options).title).toBe(options);
-    }
-    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(clean(windows(), `PATH=/usr/bin:/bin:${msys}/.bin`)).toBe('PATH=/usr/bin:/bin:<checkout>/.bin');
+    expect(clean(windows(), `link /OUT:${msys}/a.exe /LIBPATH:${msys}/lib`)).toBe('link /OUT:<checkout>/a.exe /LIBPATH:<checkout>/lib');
+    expect(clean(windows(), `cl /I${win}\\inc /Fo${winShort}\\x.obj`)).toBe('cl /I<checkout>\\inc /Fo<checkout>\\x.obj');
   });
 
-  it('reads a URL\'s escapes in either case and the name\'s own letters as the file system does', () => {
-    const accented = '/tmp/caf\u00e9/x/checkout';
-    const linux = checkoutPathPatterns(accented, { platform: 'linux', resolve: () => accented });
-    expect(run(linux, 'file:///tmp/caf%c3%a9/x/checkout/a').title).toBe('file:///<checkout>/a');
-    expect(run(linux, 'file:///tmp/CAF%C3%A9/x/checkout/a').title).toBe('file:///tmp/CAF%C3%A9/x/checkout/a');
-    const mac = checkoutPathPatterns(accented, { platform: 'darwin', resolve: () => accented });
-    expect(run(mac, 'file:///tmp/CAF%c3%A9/x/checkout/a').title).toBe('file:///<checkout>/a');
-    // An escaped separator after the folder ends its name as a plain one does.
-    expect(run(linux, 'file:///tmp/caf%C3%A9/x/checkout%2Fa').title).toBe('file:///<checkout>%2Fa');
-    expect(run(sentinelCheckout('linux'), '/mnt/c/x/rove-review-Ab12Cd%2fcheckout%2fa').title).toBe('<checkout>%2fa');
-    const encoded = 'C:%5CUsers%5Cexample%5CAppData%5CLocal%5CTemp%5C2%5Crove-review-Ab12Cd%5Ccheckout%5Ca';
-    expect(run(windows(), encoded).title).toBe('<checkout>%5Ca');
+  it('finds a path in a form it was not given by the folder\'s own name', () => {
+    // A short name and a long one mixed, which neither form spells.
+    const mixed = String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+    const patterns = windows(win, win);
+    for (const [printed, expected] of [
+      [`${mixed}\\a`, '<checkout>\\a'],
+      [`at file:///${forward(mixed).replace('~', '%7E')}/a.js:3`, 'at file:///<checkout>/a.js:3'],
+      [`-I${mixed}\\inc`, '-I<checkout>\\inc'],
+      [`/I${mixed}\\inc`, '/I<checkout>\\inc'],
+      [`/Ic%3A${mixed.slice(2).replace(/\\/g, '%5C')}%5Cinc`, '/I<checkout>%5Cinc'],
+      [`[-isystem${mixed}]`, '[-isystem<checkout>]'],
+      [`PATH=/bin:/mnt/c/Users/example/APPDAT~1/Local/Temp/2/rove-review-Ab12Cd/checkout/bin`, 'PATH=/bin:<checkout>/bin'],
+    ]) {
+      expect(clean(patterns, printed)).toBe(expected);
+    }
+    // Case counts on Linux for the folder too, and another review's folder is not this one.
+    expect(clean(posix(), '/srv/x/ROVE-REVIEW-AB12CD/checkout/a')).toBe('/srv/x/ROVE-REVIEW-AB12CD/checkout/a');
+    expect(clean(posix(), '/srv/x/rove-review-Zz99Yy/checkout/a')).toBe('/srv/x/rove-review-Zz99Yy/checkout/a');
+  });
+
+  it('gives a finding the same title whichever round\'s checkout it quoted, and nothing of the folder', () => {
+    const other = (text: string) => text.replace(/Ab12Cd/g, 'Zz99Yy');
+    for (const sample of [
+      `${win}\\a.ts`, `${winShort}\\a.ts`, `file:///${forward(win)}/a`, `-I${win}\\inc`,
+      `/Ic%3A${win.slice(2).replace(/\\/g, '%5C')}`, 'PATH=/bin:/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/bin',
+    ]) {
+      expect(clean(windows(other(winShort), other(win)), other(sample))).toBe(clean(windows(), sample));
+      expect(clean(windows(), sample)).not.toMatch(/Ab12Cd|example|EXAMPL/);
+    }
+  });
+
+  it('builds patterns for a name a URL cannot encode', () => {
+    const odd = '/tmp/x\uD800y/rove-review-Ab12Cd/checkout';
+    expect(() => posix('linux', odd)).not.toThrow();
+    expect(clean(posix('linux', odd), `${odd}/a`)).toBe('<checkout>/a');
+  });
+
+  it('costs a bounded scan a place on a long message', () => {
+    const started = Date.now();
+    for (const [patterns, text] of [
+      [posix(), 'x'.repeat(1_000_000)],
+      [posix(), `${'/'.repeat(1_000_000)}Ab12Cd`],
+      [posix(), `${'tmp/'.repeat(250_000)}Ab12Cd`],
+      [posix(), `${'+-a/'.repeat(250_000)}rove-review-Ab12Cd`],
+      [posix(), `${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`],
+      [windows(), `${'[/zzzzzzzzzz'.repeat(80_000)}rove-review-Ab12Cd`],
+      [windows(), `${'file:'.repeat(200_000)}Ab12Cd`],
+      [windows(), `${'%5C'.repeat(300_000)}Ab12Cd`],
+    ]) {
+      expect(clean(patterns, text)).toBe(text);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });
