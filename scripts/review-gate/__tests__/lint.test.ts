@@ -558,10 +558,15 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     expect(clean(posix(), 'file:///tmp/rove-review-Ab12Cd%252Fcheckout/a')).toBe('file:///<checkout>/a');
     expect(clean(posix(), `at /tmp/rove-review-Ab12Cd/${'x/../'.repeat(8)}checkout/a`)).toBe('at <checkout>/a');
     expect(clean(posix(), 'see rove-review-Ab12Cd/checkout/a')).toBe('see <checkout>/a');
-    // The folder alone, as its owner record's path names it.
+    // The folder alone, as its owner record's path names it, and never words after it.
     expect(clean(posix(), '/tmp/rove-review-Ab12Cd/owner.json')).toBe('<checkout>/../owner.json');
-    // The folder's 8.3 short name on Windows.
-    expect(clean(windows(), String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\ROVE-R~1\checkout\a.ts`)).toBe('<checkout>\\a.ts');
+    expect(clean(posix(), 'EACCES /tmp/rove-review-Ab12Cd/owner.json, then lint src/checkout.ts')).toBe('EACCES <checkout>/../owner.json, then lint src/checkout.ts');
+    // A folder opening a word starts the path: nothing before it is taken.
+    expect(clean(posix(), 'ran /usr/bin/node in rove-review-Ab12Cd/checkout/a.ts')).toBe('ran /usr/bin/node in <checkout>/a.ts');
+    // The folder's 8.3 short name on Windows, plain or hashed.
+    for (const short of ['ROVE-R~1', 'RO27DF~1']) {
+      expect(clean(windows(), `C:\\Users\\example\\APPDAT~1\\Local\\Temp\\2\\${short}\\checkout\\a.ts`)).toBe('<checkout>\\a.ts');
+    }
     // A letter of the random folder percent-encoded, as a URL may.
     expect(clean(windows(), 'file:///C:/Users/example/AppData/Local/Temp/2/rove%2Dreview-%41b12Cd/checkout/a')).toBe('file:///<checkout>/a');
     // A character's UTF-8 escapes in another case than the folder's own, on Windows.

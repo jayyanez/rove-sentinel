@@ -112,12 +112,14 @@ function decodedOnce(text) {
  * this review's wherever it appears. The matcher reads a copy of the text
  * with its %XX escapes decoded, twice for a URL inside a URL (a file URL as
  * any encoder spells it). It finds the folder by its name (or, on Windows, its
- * 8.3 short name) after a separator (/, \, JSON's doubled or escaped one,
- * %2F, %5C) or opening a word, then up to sixteen segments to checkout; the
+ * 8.3 short name, ROVE-R~1 or a hashed RO27DF~1 before checkout) after a
+ * separator (/, \, JSON's doubled or escaped one, %2F, %5C) or opening a word,
+ * then up to sixteen segments without spaces or delimiters to checkout; the
  * folder alone (owner.json's path) becomes <checkout>/.. . The path is
  * replaced as a prefix: what follows checkout stays as printed, so a name
  * beside it reads as one (<checkout>.old) and nothing of the folder's path is
- * ever left. It takes the path back to where it starts: first the folders
+ * ever left. A folder opening a word starts the path. After a separator, it
+ * takes the path back to where it starts: first the folders
  * before it in a form the checkout is given or resolved in (a short or long
  * Windows name, macOS /private; a drive as C:, c%3A, MSYS's /c/ or WSL's
  * /mnt/c/), then whatever path comes before those (the \\?\ prefix, an alias
@@ -130,7 +132,7 @@ function decodedOnce(text) {
  * It goes on across the checkout's own drive letter when no form spelled it,
  * a character an escape spelled, a bracket pair or a closing bracket alone,
  * an apostrophe within a name, and a space when what follows it is a name and
- * some word before it, within eight spaces, starts like a path (a folder with
+ * some word before it, within four spaces, starts like a path (a folder with
  * spaces in its name), taking the words between; a / option before such a
  * path reads as its first folder, since nothing tells the two apart. A file
  * URL's scheme before a delimited path is part of the match. The match,
@@ -151,17 +153,20 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const run = '[\\\\/]{1,16}';
   const joint = `${run}(?:\\.${run}){0,4}`;
-  // On Windows the folder may also be printed by its 8.3 short name (ROVE-R~1).
+  // On Windows the folder may also be printed by its 8.3 short name: ROVE-R~1
+  // to ~4, then a hashed one such as RO27DF~1, taken only before checkout.
   const windows = platform === 'win32';
-  const folderName = windows ? `(?:${escape(folder)}|rove-r~\\d{1,6})` : escape(folder);
+  const shortName = '(?:rove-r~\\d{1,6}|ro[0-9a-f]{4}~\\d{1,6}(?=[\\\\/]{1,16}checkout))';
+  const folderName = windows ? `(?:${escape(folder)}|${shortName})` : escape(folder);
   // The folder after a separator or opening a word, then up to sixteen
-  // segments (., .., a folder; each read one way only, so a text without
-  // checkout costs a bounded scan) before checkout; or the folder alone (its
-  // owner record), named <checkout>/.. .
+  // segments (., .., a folder, without spaces or delimiters; each read one
+  // way only, so a text without checkout costs a bounded scan) before
+  // checkout; or the folder alone (its owner record), named <checkout>/.. .
   const anchor = new RegExp(
-    `(?:${joint}|(?<![^\\s"'\`(<\\[{=:,;|]))${folderName}(?:(?:${run}[^\\\\/\\r\\n"'<>|]{1,255}?){0,16}?${run}checkout|(?![\\w\\u0080-\\uFFFF]))`,
+    `(?:${joint}|(?<![^\\s"'\`(<\\[{=:,;|]))${folderName}(?:(?:${run}[^\\\\/\\s"'\`<>=:,;|]{1,255}?){0,16}?${run}checkout|(?![\\w\\u0080-\\uFFFF]))`,
     ignoreCase ? 'gi' : 'g',
   );
+  const hashedShortName = /ro[0-9a-f]{4}~\d/i;
   const drives = new Set();
   const prefixes = [];
   for (const form of forms) {
@@ -181,7 +186,7 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const needle = ignoreCase ? folder.slice(-6).toLowerCase() : folder.slice(-6);
   const holds = (text) => {
     const read = ignoreCase ? text.toLowerCase() : text;
-    return read.includes(needle) || (windows && read.includes('rove-r~'));
+    return read.includes(needle) || (windows && (read.includes('rove-r~') || hashedShortName.test(read)));
   };
   const stops = ' \t\r\n"\'`<>=:,;|';
   const closers = { ')': '(', ']': '[', '}': '{' };
@@ -225,7 +230,8 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // a name (O'Brien).
   const nameCharacter = /[\w\u0080-￿]/;
   const inName = (view, j, encoded) => encoded(j)
-    || (view[j] === "'" && nameCharacter.test(view[j - 1] ?? '') && nameCharacter.test(view[j + 1] ?? ''));
+    || (view[j] === "'" && nameCharacter.test(view[j - 1] ?? '') && nameCharacter.test(view[j + 1] ?? '')
+      && !(/[A-Za-z]/.test(view[j + 1]) && view[j + 2] === ':'));
   // A path that starts with a name, after a space: its folder's name holds the
   // space. A root, a drive, ~/, ./ or ../ starts a path of its own.
   const namedStart = (view, i) => !/[\\/]/.test(view[i]) && !(/[A-Za-z]/.test(view[i]) && view[i + 1] === ':')
@@ -276,7 +282,7 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
         i -= 1;
         continue;
       }
-      if (c === ' ' && spaces < 8 && namedStart(view, i) && pathBefore(view, i - 1, bound, 8 - spaces, encoded, pairs)) {
+      if (c === ' ' && spaces < 4 && namedStart(view, i) && pathBefore(view, i - 1, bound, 4 - spaces, encoded, pairs)) {
         spaces += 1;
         i -= 1;
         continue;
@@ -300,17 +306,22 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
       const a = match.index;
       const b = a + match[0].length;
       if (a < floor) continue;
-      const bound = Math.max(floor, a - 2048);
-      const window = view.slice(Math.max(bound, a - 1024), a);
-      let length = 0;
-      for (const prefix of prefixes) {
-        const found = prefix.exec(window);
-        if (found && found[0].length > length) length = found[0].length;
+      let s = a;
+      let scheme = false;
+      // A folder opening a word has no folders before it in the text.
+      if (/^[\\/]/.test(match[0])) {
+        const bound = Math.max(floor, a - 2048);
+        const window = view.slice(Math.max(bound, a - 1024), a);
+        let length = 0;
+        for (const prefix of prefixes) {
+          const found = prefix.exec(window);
+          if (found && found[0].length > length) length = found[0].length;
+        }
+        const pairs = pairsIn(view, bound, b, encoded);
+        s = walkBack(view, a - length, bound, length > 0 || !prefixes.length, encoded, pairs);
+        scheme = schemeBefore(view, s, floor);
+        if (scheme) s -= 5;
       }
-      const pairs = pairsIn(view, bound, b, encoded);
-      let s = walkBack(view, a - length, bound, length > 0 || !prefixes.length, encoded, pairs);
-      const scheme = schemeBefore(view, s, floor);
-      if (scheme) s -= 5;
       const token = scheme ? 'file:///<checkout>' : '<checkout>';
       pieces.push(text.slice(last, from ? from[s] : s), /checkout$/i.test(match[0]) ? token : `${token}/..`);
       last = to ? to[b - 1] : b;

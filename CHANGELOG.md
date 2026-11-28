@@ -19,30 +19,32 @@ digest, so a branch's next review after the update is a new lineage.
   is read as any encoder spells it (brackets kept or encoded, `#` as `%23`, a letter encoded,
   escapes in either case). The folder is found after a separator (`/`, `\`, JSON's doubled or
   escaped one, `%2F` or `%5C`) or opening a word, by its name or, on Windows, its 8.3 short
-  name; the path then runs through up to sixteen segments (`.`, `..` or a folder) to
-  `checkout`, or, without `checkout`, names the folder itself, which becomes `<checkout>/..`.
-  The path is taken back to where it starts: first the folders before it in a form the checkout
-  is given or resolved in (a short or a long Windows name, macOS `/private`; a drive as `C:`,
-  `c%3A`, MSYS's `/c/` or WSL's `/mnt/c/`; a UNC share), then any path before those (the `\\?\`
-  prefix, an alias such as `/proc/self/root`, folders it climbs from through `..`). The path
-  stops at the start of the text, a delimiter (a space, a tab, a line break, a quote or
-  backquote, `<`, `>`, `=`, `:`, `,`, `;` or `|`), an opening bracket it does not close, or an
-  option glued before it as a compiler prints one (`-I/usr/…`, `-isystem/usr/…`,
-  `-Wl,-L/usr/…`, `/IC:\…`, `/FoC:\…`), which stays as printed. It goes on across the
-  checkout's own drive letter where no known form spelled it, a character a `%XX` escape
-  spelled, a bracket pair or a closing bracket alone, an apostrophe within a name (`O'Brien`),
-  and a space when what follows it is a name and some word before it, within eight spaces,
-  starts like a path (a folder whose name holds spaces), taking the words between; a `/` option
-  such as `/I/home/…` reads there as the path's first folder, as nothing tells the two apart. A
-  folder whose name holds one of the other delimiters, or starts with `-` after a space, ends
-  the path there. The folder's path is replaced as a prefix, so what follows `checkout` stays
-  (`<checkout>.old`), and a file URL's scheme before a delimited path is part of the match, so
-  the URL is written `file:///<checkout>`; text that holds no match is left as written. Case is
-  ignored on Windows and macOS only. A path is taken back at most 2,048 characters and never
-  into an earlier match, so the work is linear in the text. The checkout's forms are resolved
-  before the lanes run. A finding's file inside the checkout becomes relative to it; a
-  repository file whose name begins with `<checkout>` stays as it is. Other local paths a tool
-  prints are published as written, as is a model finding's text.
+  name (`ROVE-R~1`, or a hashed one such as `RO27DF~1` before `checkout`); the path then runs
+  through up to sixteen segments (`.`, `..` or a folder, without spaces or delimiters) to
+  `checkout`, or, without `checkout`, names the folder itself, which becomes `<checkout>/..`. A
+  folder opening a word starts the path; after a separator, the path is taken back to where it
+  starts: first the folders before it in a form the checkout is given or resolved in (a short
+  or a long Windows name, macOS `/private`; a drive as `C:`, `c%3A`, MSYS's `/c/` or WSL's
+  `/mnt/c/`; a UNC share), then any path before those (the `\\?\` prefix, an alias such as
+  `/proc/self/root`, folders it climbs from through `..`). The path stops at the start of the
+  text, a delimiter (a space, a tab, a line break, a quote or backquote, `<`, `>`, `=`, `:`,
+  `,`, `;` or `|`), an opening bracket it does not close, or an option glued before it as a
+  compiler prints one (`-I/usr/…`, `-isystem/usr/…`, `-Wl,-L/usr/…`, `/IC:\…`, `/FoC:\…`),
+  which stays as printed. It goes on across the checkout's own drive letter where no known form
+  spelled it, a character a `%XX` escape spelled, a bracket pair or a closing bracket alone, an
+  apostrophe within a name (`O'Brien`, but not before a drive), and a space when what follows
+  it is a name and some word before it, within four spaces, starts like a path (a folder whose
+  name holds spaces), taking the words between; a `/` option such as `/I/home/…` reads there as
+  the path's first folder, as nothing tells the two apart. A folder whose name holds one of the
+  other delimiters, or starts with `-` after a space, ends the path there. The folder's path is
+  replaced as a prefix, so what follows `checkout` stays (`<checkout>.old`), and a file URL's
+  scheme before a delimited path is part of the match, so the URL is written
+  `file:///<checkout>`; text that holds no match is left as written. Case is ignored on Windows
+  and macOS only. A path is taken back at most 2,048 characters and never into an earlier
+  match, so the work is linear in the text. The checkout's forms are resolved before the lanes
+  run. A finding's file inside the checkout becomes relative to it; a repository file whose
+  name begins with `<checkout>` stays as it is. Other local paths a tool prints are published
+  as written, as is a model finding's text.
 
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 
