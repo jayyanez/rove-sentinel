@@ -58,11 +58,19 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
 }
 
 /**
- * Text with its %XX escapes decoded where they spell UTF-8, and for each
- * character of it where it starts and ends in the text as printed (1.21.3).
- * Text without % is its own view.
+ * Text with its %XX escapes decoded twice where they spell UTF-8 (a URL
+ * inside a URL), and for each character of it where it starts and ends in
+ * the text as printed (1.21.3). Text without % is its own view.
  */
 function decodedView(text) {
+  const once = decodedOnce(text);
+  if (!once.from || !once.view.includes('%')) return once;
+  const twice = decodedOnce(once.view);
+  if (!twice.from) return once;
+  return { view: twice.view, from: twice.from.map((j) => once.from[j]), to: twice.to.map((j) => once.to[j - 1]) };
+}
+
+function decodedOnce(text) {
   if (!text.includes('%')) return { view: text, from: null, to: null };
   const characters = [];
   const from = [];
@@ -100,34 +108,36 @@ function decodedView(text) {
  *
  * createDetachedWorktree makes the checkout <temporary folder>/
  * rove-review-XXXXXX/checkout, the six characters random and that folder
- * holding nothing but the checkout and owner.json, so the folder's name
- * followed by checkout names this review's checkout wherever it appears. The
- * matcher reads a copy of the text with its %XX escapes decoded (a file URL
- * as any encoder spells it). It finds the folder's name and checkout after a
- * separator (/, \, JSON's doubled or escaped one, %2F, %5C, up to eight in a
- * run, with . segments or a folder and .. between them), and replaces that
- * path as a prefix: what follows checkout stays as printed, so a name beside
- * it reads as one (<checkout>.old) and nothing of the folder's path is ever
- * left. It takes the path back to where it starts: first
- * the folders before it in a form the checkout is given or resolved in (a
- * short or long Windows name, macOS /private; a drive as C:, c%3A, MSYS's /c/
- * or WSL's /mnt/c/), then whatever path comes before those (the \\?\ prefix,
- * an alias such as /proc/self/root, folders it climbs from through ..). The
- * path stops at the start of the text, a delimiter (a space, a tab, a line
- * break, a quote or backquote, <, >, =, :, a comma, ; or |), an opening
- * bracket it does not close, or an option glued before it as a compiler
- * prints one (- or -- and a letter with up to 15 more letters, digits, _ or
- * -, or / and up to 15 letters before a drive, after anything but a path's
- * own characters). It goes on across the checkout's own drive letter when no
- * form spelled it, and across a space when what follows the space is a name
- * and what precedes it starts like a path (a folder with a space in its
- * name), up to four times; a / option before such a path reads as its first
- * folder, since nothing tells the two apart. A file URL's scheme before a
- * delimited path is part of the match. The match, mapped back to the text as
- * printed, becomes <checkout>, or file:///<checkout> for a file URL. Case is
- * ignored on Windows and macOS only. A path is taken back at most 2,048
- * characters and never into an earlier match, so the work is linear in the
- * text.
+ * holding nothing but the checkout and owner.json, so the folder's name is
+ * this review's wherever it appears. The matcher reads a copy of the text
+ * with its %XX escapes decoded, twice for a URL inside a URL (a file URL as
+ * any encoder spells it). It finds the folder by its name (or, on Windows, its
+ * 8.3 short name) after a separator (/, \, JSON's doubled or escaped one,
+ * %2F, %5C) or opening a word, then up to sixteen segments to checkout; the
+ * folder alone (owner.json's path) becomes <checkout>/.. . The path is
+ * replaced as a prefix: what follows checkout stays as printed, so a name
+ * beside it reads as one (<checkout>.old) and nothing of the folder's path is
+ * ever left. It takes the path back to where it starts: first the folders
+ * before it in a form the checkout is given or resolved in (a short or long
+ * Windows name, macOS /private; a drive as C:, c%3A, MSYS's /c/ or WSL's
+ * /mnt/c/), then whatever path comes before those (the \\?\ prefix, an alias
+ * such as /proc/self/root, folders it climbs from through ..). The path
+ * stops at the start of the text, a delimiter (a space, a tab, a line break,
+ * a quote or backquote, <, >, =, :, a comma, ; or |), an opening bracket it
+ * does not close, or an option glued before it as a compiler prints one (-
+ * or -- and a letter with up to 15 more letters, digits, _ or -, or / and up
+ * to 15 letters before a drive, after anything but a path's own characters).
+ * It goes on across the checkout's own drive letter when no form spelled it,
+ * a character an escape spelled, a bracket pair or a closing bracket alone,
+ * an apostrophe within a name, and a space when what follows it is a name and
+ * some word before it, within eight spaces, starts like a path (a folder with
+ * spaces in its name), taking the words between; a / option before such a
+ * path reads as its first folder, since nothing tells the two apart. A file
+ * URL's scheme before a delimited path is part of the match. The match,
+ * mapped back to the text as printed, becomes <checkout>, or
+ * file:///<checkout> for a file URL. Case is ignored on Windows and macOS
+ * only. A path is taken back at most 2,048 characters and never into an
+ * earlier match, so the work is linear in the text.
  */
 export function checkoutPathPatterns(checkout, { platform = process.platform, resolve = (target) => realpathSync.native(target) } = {}) {
   if (typeof checkout !== 'string') return [];
@@ -139,10 +149,17 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // Windows and macOS ignore case in file names by default.
   const ignoreCase = platform === 'win32' || platform === 'darwin';
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const run = '[\\\\/]{1,8}';
+  const run = '[\\\\/]{1,16}';
   const joint = `${run}(?:\\.${run}){0,4}`;
+  // On Windows the folder may also be printed by its 8.3 short name (ROVE-R~1).
+  const windows = platform === 'win32';
+  const folderName = windows ? `(?:${escape(folder)}|rove-r~\\d{1,6})` : escape(folder);
+  // The folder after a separator or opening a word, then up to sixteen
+  // segments (., .., a folder; each read one way only, so a text without
+  // checkout costs a bounded scan) before checkout; or the folder alone (its
+  // owner record), named <checkout>/.. .
   const anchor = new RegExp(
-    `${joint}${escape(folder)}(?:${run}(?:\\.|[^\\\\/\\s]{1,64}${run}\\.\\.)(?=[\\\\/])){0,8}${run}checkout`,
+    `(?:${joint}|(?<![^\\s"'\`(<\\[{=:,;|]))${folderName}(?:(?:${run}[^\\\\/\\r\\n"'<>|]{1,255}?){0,16}?${run}checkout|(?![\\w\\u0080-\\uFFFF]))`,
     ignoreCase ? 'gi' : 'g',
   );
   const drives = new Set();
@@ -162,7 +179,10 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
     prefixes.push(new RegExp(`${source}$`, ignoreCase ? 'i' : ''));
   }
   const needle = ignoreCase ? folder.slice(-6).toLowerCase() : folder.slice(-6);
-  const holds = (text) => (ignoreCase ? text.toLowerCase() : text).includes(needle);
+  const holds = (text) => {
+    const read = ignoreCase ? text.toLowerCase() : text;
+    return read.includes(needle) || (windows && read.includes('rove-r~'));
+  };
   const stops = ' \t\r\n"\'`<>=:,;|';
   const closers = { ')': '(', ']': '[', '}': '{' };
   const ownCharacter = /[\w.~%/\\-]/;
@@ -180,48 +200,58 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const driveBefore = (view, i, bound) => view[i - 1] === ':' && /[\\/]/.test(view[i] ?? '') && i - 2 >= bound
     && drives.has((view[i - 2] ?? '').toLowerCase())
     && (i - 2 === 0 || !/[\w.~%-]/.test(view[i - 3]) || optionEndsAt(view, i - 2, bound));
-  // A character a %XX escape spelled is part of a URL's path, never a
-  // delimiter or a bracket of the text around it.
-  const openerBefore = (view, closer, bound, encoded) => {
-    let depth = 0;
-    for (let j = closer; j >= bound; j -= 1) {
+  // Brackets paired within a match's reach, a line at most, %XX-spelled or
+  // not, in one pass: an opening bracket closed there and a closing one
+  // opened there belong to the path; a closing one opened nowhere is one of
+  // a name's characters; an opening one closed nowhere ends the path.
+  const pairsIn = (view, bound, end, encoded) => {
+    const openerOf = new Map();
+    const closed = new Set();
+    let open = { '(': [], '[': [], '{': [] };
+    for (let j = bound; j < end; j += 1) {
       const c = view[j];
-      if (encoded(j)) continue;
-      if (c === '\n' || c === '\r') return -1;
-      if (c === view[closer]) depth += 1;
-      else if (c === closers[view[closer]] && --depth === 0) return j;
+      if ((c === '\n' || c === '\r') && !encoded(j)) open = { '(': [], '[': [], '{': [] };
+      else if (open[c]) open[c].push(j);
+      else if (closers[c] && open[closers[c]].length) {
+        const opener = open[closers[c]].pop();
+        openerOf.set(j, opener);
+        closed.add(opener);
+      }
     }
-    return -1;
+    return { openerOf, closed };
   };
-  // A path that starts with a name, after a space: its folder's name holds the space.
-  const namedStart = (view, i) => !/[\\/.~]/.test(view[i]) && !(/[A-Za-z]/.test(view[i]) && view[i + 1] === ':');
+  // A character a %XX escape spelled is part of a URL's path, never a
+  // delimiter or a bracket of the text around it; so is an apostrophe within
+  // a name (O'Brien).
+  const nameCharacter = /[\w\u0080-￿]/;
+  const inName = (view, j, encoded) => encoded(j)
+    || (view[j] === "'" && nameCharacter.test(view[j - 1] ?? '') && nameCharacter.test(view[j + 1] ?? ''));
+  // A path that starts with a name, after a space: its folder's name holds the
+  // space. A root, a drive, ~/, ./ or ../ starts a path of its own.
+  const namedStart = (view, i) => !/[\\/]/.test(view[i]) && !(/[A-Za-z]/.test(view[i]) && view[i + 1] === ':')
+    && !/^(?:~|\.{1,2})(?:[\\/]|$)/.test(view.slice(i, i + 3));
   // Within the spaces left, a word before this space starts like a path, the
-  // words between it and the space all of one name (brackets in a word closed
-  // within it).
-  const pathBefore = (view, space, bound, budget, encoded) => {
+  // words between it and the space all of one name.
+  const pathBefore = (view, space, bound, budget, encoded, pairs) => {
     let end = space;
     for (let n = 0; n < budget; n += 1) {
+      while (end > bound && view[end - 1] === ' ') end -= 1;
       let t = end;
       while (t > bound) {
         const c = view[t - 1];
-        if (encoded(t - 1)) { t -= 1; continue; }
-        if (closers[c]) {
-          const opener = openerBefore(view, t - 1, bound, encoded);
-          if (opener < 0) break;
-          t = opener;
-          continue;
-        }
-        if (stops.includes(c) || '([{'.includes(c)) break;
-        t -= 1;
+        if (inName(view, t - 1, encoded)) t -= 1;
+        else if (closers[c]) t = pairs.openerOf.get(t - 1) ?? t - 1;
+        else if ('([{'.includes(c) ? !pairs.closed.has(t - 1) : stops.includes(c)) break;
+        else t -= 1;
       }
       if (t === end) return false;
-      if (/^(?:--?[A-Za-z][\w-]{0,15})?(?:[\\/]|\.{1,2}[\\/]|~)/.test(view.slice(t, end))) return true;
+      if (/^(?:--?[A-Za-z][\w-]{0,15})?(?:[\\/]|[A-Za-z]:[\\/]|\.{1,2}[\\/]|~[\\/])/.test(view.slice(t, end))) return true;
       if (t <= bound || view[t - 1] !== ' ') return false;
       end = t - 1;
     }
     return false;
   };
-  const walkBack = (view, start, bound, rooted, encoded) => {
+  const walkBack = (view, start, bound, rooted, encoded, pairs) => {
     let i = start;
     let spaces = 0;
     while (i > bound) {
@@ -232,19 +262,21 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
         rooted = true;
         continue;
       }
-      if (encoded(i - 1)) {
+      if (inName(view, i - 1, encoded)) {
         i -= 1;
         continue;
       }
       if (c === ':') break;
       if (closers[c]) {
-        const opener = openerBefore(view, i - 1, bound, encoded);
-        if (opener < 0) break;
-        i = opener;
+        i = pairs.openerOf.get(i - 1) ?? i - 1;
         continue;
       }
-      if ('([{'.includes(c)) break;
-      if (c === ' ' && spaces < 4 && namedStart(view, i) && pathBefore(view, i - 1, bound, 4 - spaces, encoded)) {
+      if ('([{'.includes(c)) {
+        if (!pairs.closed.has(i - 1)) break;
+        i -= 1;
+        continue;
+      }
+      if (c === ' ' && spaces < 8 && namedStart(view, i) && pathBefore(view, i - 1, bound, 8 - spaces, encoded, pairs)) {
         spaces += 1;
         i -= 1;
         continue;
@@ -275,10 +307,12 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
         const found = prefix.exec(window);
         if (found && found[0].length > length) length = found[0].length;
       }
-      let s = walkBack(view, a - length, bound, length > 0 || !prefixes.length, encoded);
+      const pairs = pairsIn(view, bound, b, encoded);
+      let s = walkBack(view, a - length, bound, length > 0 || !prefixes.length, encoded, pairs);
       const scheme = schemeBefore(view, s, floor);
       if (scheme) s -= 5;
-      pieces.push(text.slice(last, from ? from[s] : s), scheme ? 'file:///<checkout>' : '<checkout>');
+      const token = scheme ? 'file:///<checkout>' : '<checkout>';
+      pieces.push(text.slice(last, from ? from[s] : s), /checkout$/i.test(match[0]) ? token : `${token}/..`);
       last = to ? to[b - 1] : b;
       floor = b;
     }

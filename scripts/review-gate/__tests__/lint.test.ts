@@ -546,6 +546,22 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     }
     // A word before the space that does not start like a path stays.
     expect(clean(posix(), `cannot find proj/../..${linux}/a`)).toBe('cannot find <checkout>/a');
+    // A name holding an apostrophe, a closing bracket alone, two spaces, or starting with a dot.
+    for (const folderName of ["o'brien", 'x]', 'a  b', 'john .net']) {
+      expect(clean(posix(), `at /home/example/${folderName}/../../..${linux}/a`)).toBe('at <checkout>/a');
+    }
+    // An encoded drive and a literal space, and brackets one encoded and one not, in forms neither checkout spells.
+    const long = windows(win, win);
+    expect(clean(long, 'at C%3A/Users/example x/APPDAT~1/Local/Temp/2/rove-review-Ab12Cd/checkout/a')).toBe('at <checkout>/a');
+    expect(clean(long, 'at file:///C:/Users/example/T%20[1%5D/x/../rove-review-Ab12Cd/checkout/a')).toBe('at file:///<checkout>/a');
+    // A URL inside a URL, many segments between the folder and checkout, the folder opening a word.
+    expect(clean(posix(), 'file:///tmp/rove-review-Ab12Cd%252Fcheckout/a')).toBe('file:///<checkout>/a');
+    expect(clean(posix(), `at /tmp/rove-review-Ab12Cd/${'x/../'.repeat(8)}checkout/a`)).toBe('at <checkout>/a');
+    expect(clean(posix(), 'see rove-review-Ab12Cd/checkout/a')).toBe('see <checkout>/a');
+    // The folder alone, as its owner record's path names it.
+    expect(clean(posix(), '/tmp/rove-review-Ab12Cd/owner.json')).toBe('<checkout>/../owner.json');
+    // The folder's 8.3 short name on Windows.
+    expect(clean(windows(), String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\ROVE-R~1\checkout\a.ts`)).toBe('<checkout>\\a.ts');
     // A letter of the random folder percent-encoded, as a URL may.
     expect(clean(windows(), 'file:///C:/Users/example/AppData/Local/Temp/2/rove%2Dreview-%41b12Cd/checkout/a')).toBe('file:///<checkout>/a');
     // A character's UTF-8 escapes in another case than the folder's own, on Windows.
@@ -582,9 +598,6 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [posix(), 'x'.repeat(1_000_000)],
       [posix(), `${'/'.repeat(1_000_000)}Ab12Cd`],
       [posix(), `${'tmp/'.repeat(250_000)}Ab12Cd`],
-      [posix(), `${'+-a/'.repeat(250_000)}rove-review-Ab12Cd`],
-      [posix(), `${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`],
-      [windows(), `${'[/zzzzzzzzzz'.repeat(80_000)}rove-review-Ab12Cd`],
       [windows(), `${'file:'.repeat(200_000)}Ab12Cd`],
       [windows(), `${'%5C'.repeat(300_000)}Ab12Cd`],
       [posix(), `${' /a/..'.repeat(160_000)}/Ab12Cd`],
@@ -593,13 +606,18 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     ]) {
       expect(clean(patterns, text)).toBe(text);
     }
-    // Many matches, each with a long path, unclosed brackets or spaced words before it.
-    for (const text of [
-      `${'a'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500),
-      `${']'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500),
-      `${' /a b'.repeat(400)}/rove-review-Ab12Cd/checkout `.repeat(500),
+    // Many places a path could start before the folder's name, and many
+    // matches, each with a long path, unclosed brackets or spaced words before it.
+    for (const [patterns, text] of [
+      [posix(), `${'+-a/'.repeat(250_000)}rove-review-Ab12Cd`],
+      [posix(), `${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`],
+      [windows(), `${'[/zzzzzzzzzz'.repeat(80_000)}/rove-review-Ab12Cd`],
+      [posix(), `${'a'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500)],
+      [posix(), `${']'.repeat(2_000)}/rove-review-Ab12Cd/checkout `.repeat(500)],
+      [posix(), `${'['.repeat(1_000)}${'%5D'.repeat(1_000)}/rove-review-Ab12Cd/checkout `.repeat(250)],
+      [posix(), `${' /a b'.repeat(400)}/rove-review-Ab12Cd/checkout `.repeat(500)],
     ]) {
-      expect(clean(posix(), text)).not.toMatch(/Ab12Cd/);
+      expect(clean(patterns, text)).not.toMatch(/Ab12Cd/);
     }
     expect(Date.now() - started).toBeLessThan(5_000);
   });
