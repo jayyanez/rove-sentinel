@@ -544,8 +544,12 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     ]) {
       expect(clean(posix(), printed)).not.toMatch(/example|Ab12Cd/);
     }
-    // A word before the space that does not start like a path stays.
+    // A word before the space that does not start like a path stays, and so does
+    // a path more than four spaces back, with the words between.
     expect(clean(posix(), `cannot find proj/../..${linux}/a`)).toBe('cannot find <checkout>/a');
+    expect(clean(posix(), `see /x w1 w2 w3 w4 w5 proj/..${linux}/a`)).toBe('see /x w1 w2 w3 w4 w5 <checkout>/a');
+    // An apostrophe before a drive is a quote, not part of a name.
+    expect(clean(windows(), `KEEP'${win}\\a.ts`)).toBe("KEEP'<checkout>\\a.ts");
     // A name holding an apostrophe, a closing bracket alone, two spaces, or starting with a dot.
     for (const folderName of ["o'brien", 'x]', 'a  b', 'john .net']) {
       expect(clean(posix(), `at /home/example/${folderName}/../../..${linux}/a`)).toBe('at <checkout>/a');

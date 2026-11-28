@@ -23,37 +23,38 @@ WSL's drives on Windows, their separators repeated or JSON-escaped); takes the `
 with the same title as without it and a file inside it relative, an alias such as
 `/proc/self/root`, `.` or a folder and `..` between the random folder and `checkout`, a climb
 from a folder whose name holds spaces or brackets, quoted or not (but not a word before a space
-that does not start like a path), a percent-encoded letter of the random folder, a character's
-UTF-8 escapes in another case on Windows, a separator JSON-escaped three times, a folder name
-holding an apostrophe, a closing bracket alone, two spaces or a leading dot, an encoded drive
-before a literal space and brackets one encoded and one not in forms neither checkout spells, a
-URL inside a URL, sixteen segments between the folder and `checkout`, the folder opening a word
+that does not start like a path, nor a path more than four spaces back), an apostrophe before a
+drive as a quote, a percent-encoded letter of the random folder, a character's UTF-8 escapes in
+another case on Windows, a separator JSON-escaped three times, a folder name holding an
+apostrophe, a closing bracket alone, two spaces or a leading dot, an encoded drive before a
+literal space and brackets one encoded and one not in forms neither checkout spells, a URL
+inside a URL, sixteen segments between the folder and `checkout`, the folder opening a word
 (with nothing before it taken), the folder alone as `<checkout>/..` (and no words after it),
 and the folder's 8.3 short name on Windows, plain or hashed; replaces the folder's path as a
 prefix (`<checkout>2`, `<checkout>.old`, `<checkout>-x`); finds a short and a long name mixed
 by the folder's own name (after `-I`, `/I`, `/Ic%3A`, `[-isystem`, in a Node `%7E` URL, a WSL
 `PATH` list and a URL path's `/c%3A/` without a scheme) but not another case on Linux or
-another review's folder; gives six forms the same title with two rounds' checkouts and none of
-the folder or user name; does not throw on a name a URL cannot encode; and scans eight
-adversarial texts of about a megabyte (one word, slashes, repeated folder names, schemes,
-escaped separators, `..` climbs, encoded drives and characters) and seven made of many places a
-path could start or many matches with long paths, unclosed or one-side-encoded brackets or
-spaced words before each, in bounded time (an earlier pattern with an open prefix took 19 s on
-160,000 characters; this one's worst adversarial texts cost about half a second a megabyte,
-growing linearly to 4 MB). `gate.test.ts` names the checkout by its token in a real `runGate`
-round's report and comment with the file relative, and keeps a finding's key the same with two
-rounds' checkouts. `settleDeferrals.test.ts` keeps a lane finding quoting each round's checkout
-the same finding: persisting in the next round, and a deferral of it applied by a settlement
-whose lanes run in another checkout (it fails without either call site's wrapper). Differential
-fuzzing against the last gated head (`ee814b1`), about 600,000 generated texts across Windows
-short and long names, a UNC share, Linux, macOS and temporary folders holding spaces, brackets,
-`#` and accents, and against the reviewed `d48ad62`, 170,000 more aimed at the spellings this
-release adds, left no more of the folder or the user's name visible and changed no finding's
-title between two rounds' checkouts; a paired fuzz of 600,000 texts built once with each
-round's folder found no title that differs and nothing of the folder left, and 1.8 million
-random texts of escapes, surrogates, brackets and options threw nothing. A live probe on
-Windows with Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,188 tests
-passed in 42 files on Windows on the development host, and the package smoke passed
+another review's folder by its long name; gives six forms the same title with two rounds'
+checkouts and none of the folder or user name; does not throw on a name a URL cannot encode;
+and scans eight adversarial texts of about a megabyte (one word, slashes, repeated folder
+names, schemes, escaped separators, `..` climbs, encoded drives and characters) and seven made
+of many places a path could start or many matches with long paths, unclosed or one-side-encoded
+brackets or spaced words before each, in bounded time (an earlier pattern with an open prefix
+took 19 s on 160,000 characters; this one's worst adversarial texts cost about half a second a
+megabyte, growing linearly to 4 MB). `gate.test.ts` names the checkout by its token in a real
+`runGate` round's report and comment with the file relative, and keeps a finding's key the same
+with two rounds' checkouts. `settleDeferrals.test.ts` keeps a lane finding quoting each round's
+checkout the same finding: persisting in the next round, and a deferral of it applied by a
+settlement whose lanes run in another checkout (it fails without either call site's wrapper).
+Differential fuzzing against the last gated head (`ee814b1`), about 600,000 generated texts
+across Windows short and long names, a UNC share, Linux, macOS and temporary folders holding
+spaces, brackets, `#` and accents, and against the reviewed `d48ad62`, 170,000 more aimed at
+the spellings this release adds, left no more of the folder or the user's name visible and
+changed no finding's title between two rounds' checkouts; a paired fuzz of 600,000 texts built
+once with each round's folder found no title that differs and nothing of the folder left, and
+1.8 million random texts of escapes, surrogates, brackets and options threw nothing. A live
+probe on Windows with Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,188
+tests passed in 42 files on Windows on the development host, and the package smoke passed
 (`rove-sentinel@1.21.3`).
 
 ## 1.21.2 three watcher fixes — 2026-11-27

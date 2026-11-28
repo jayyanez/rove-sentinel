@@ -19,8 +19,9 @@ digest, so a branch's next review after the update is a new lineage.
   is read as any encoder spells it (brackets kept or encoded, `#` as `%23`, a letter encoded,
   escapes in either case). The folder is found after a separator (`/`, `\`, JSON's doubled or
   escaped one, `%2F` or `%5C`) or opening a word, by its name or, on Windows, its 8.3 short
-  name (`ROVE-R~1`, or a hashed one such as `RO27DF~1` before `checkout`); the path then runs
-  through up to sixteen segments (`.`, `..` or a folder, without spaces or delimiters) to
+  name (`ROVE-R~1`, or a hashed one such as `RO27DF~1` directly before `checkout`; a short name
+  can also be another review's folder, which is then named `<checkout>` too); the path then
+  runs through up to sixteen segments (`.`, `..` or a folder, without spaces or delimiters) to
   `checkout`, or, without `checkout`, names the folder itself, which becomes `<checkout>/..`. A
   folder opening a word starts the path; after a separator, the path is taken back to where it
   starts: first the folders before it in a form the checkout is given or resolved in (a short
