@@ -14,10 +14,10 @@ digest, so a branch's next review after the update is a new lineage.
   deferral did not follow it. The review folder's name is now written `rove-review-XXXXXX` in a
   lane finding's title, reason, scenario, proposed test and file, wherever it appears, each of
   its characters as printed or percent-encoded, its letters in either case on Windows and
-  macOS, so the finding is the same in every round. The rest of the text is published as the
-  tool printed it, the checkout's path with it, as before: replacing that path in every
-  spelling a tool can print it was tried for this release and left out, since a free text does
-  not say where a path starts.
+  macOS, so the finding is the same in every round that runs under the same temporary folder.
+  The rest of the text is published as the tool printed it, the checkout's path with it, as
+  before: replacing that path in every spelling a tool can print it was tried for this release
+  and left out, since a free text does not say where a path starts.
 
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 

@@ -2257,7 +2257,7 @@ async function runGateWithLease({
     const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesPromise = (settledLanes
       ? Promise.resolve(settledLanes.value)
-      : clock.time('deterministic-lanes', () => deterministicLanes({
+      : clock.time('deterministic-lanes', async () => withCheckoutPaths(await deterministicLanes({
         config: reviewPolicy.config,
         checkout: worktree.checkout,
         repoRoot: context.repoRoot,
@@ -2265,8 +2265,7 @@ async function runGateWithLease({
         patch,
         baseSha,
         stateRoot: context.stateRoot,
-      }).then((value) => withCheckoutPaths(value, checkoutPatterns))))
-      .then(
+      }), checkoutPatterns))).then(
       (value) => ({ status: 'fulfilled', value }),
       (reason) => ({ status: 'rejected', reason }),
     );

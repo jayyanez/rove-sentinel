@@ -174,8 +174,9 @@ describe('a lane finding that quotes the review checkout (1.21.3)', () => {
       repoRoot: repository.root, stateRoot, base: repository.base, head: repository.head, policy: repository.policy,
       author: 'human', risk: 'high', availableProviders: ['claude'], reviewer,
       scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
-      // A type checker names the review checkout in its message and its file.
-      deterministicLanes: async ({ checkout }: { checkout: string }) => {
+      // A type checker names the review checkout in its message and its file; the
+      // lanes' result returned directly, not as a promise, is taken as before.
+      deterministicLanes: ({ checkout }: { checkout: string }) => {
         seenCheckout = checkout;
         return {
           lanes: [{ lane: 'tsc', status: 'ok', note: '1 hit(s) in 1 file(s); 1 on added lines', findings: [] }],
