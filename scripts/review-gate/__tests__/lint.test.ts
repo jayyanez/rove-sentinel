@@ -520,16 +520,42 @@ describe('where a checkout path starts and ends (1.21.3)', () => {
     expect(run(windows(), `Makefile:${windowsCheckout}\\x`).title).toBe('Makefile:<checkout>\\x');
     expect(run(windows(), 'see file://<checkout>/a and FILE:<checkout>').title).toBe('see file://<checkout>/a and FILE:<checkout>');
     expect(run(sentinelCheckout('linux'), 'FILE:///tmp/rove-review-Ab12Cd/checkout/a').title).toBe('file:///<checkout>/a');
+    // A scheme starts where a path could: not after a path's own characters.
+    const linux = '/tmp/rove-review-Ab12Cd/checkout';
+    expect(run(sentinelCheckout('linux'), `PATH=/srv/file:${linux}/.bin:/usr/bin`).title).toBe('PATH=/srv/file:<checkout>/.bin:/usr/bin');
+    expect(run(sentinelCheckout('linux'), `config.file:${linux}/a.json`).title).toBe('config.file:<checkout>/a.json');
+    expect(run(windows(), `C:\\tools\\file:${windowsCheckout}\\bin`).title).toBe('C:\\tools\\file:<checkout>\\bin');
+    // JSON's escaped slashes are a file URL's slashes too.
+    expect(run(sentinelCheckout('linux'), '"file:\\/\\/\\/tmp\\/rove-review-Ab12Cd\\/checkout\\/a.ts"').title).toBe('"file:///<checkout>\\/a.ts"');
   });
 
-  it('takes a path glued to a one-letter option, as a compiler prints an include path', () => {
-    expect(run(sentinelCheckout('linux'), '-I/tmp/rove-review-Ab12Cd/checkout/include').title).toBe('-I<checkout>/include');
-    expect(run(sentinelCheckout('linux'), 'gcc -I/mnt/c/x/rove-review-Ab12Cd/checkout/include -o x').title).toBe('gcc -I<checkout>/include -o x');
+  it('takes a path glued to an option, as a compiler prints one, the same in every round', () => {
+    const other = (platform: string) => checkoutPathPatterns('/tmp/rove-review-Zz99Yy/checkout', { platform, resolve: () => '/tmp/rove-review-Zz99Yy/checkout' });
+    for (const [printed, expected] of [
+      ['-I/tmp/rove-review-Ab12Cd/checkout/include', '-I<checkout>/include'],
+      ['gcc -I/mnt/c/x/rove-review-Ab12Cd/checkout/include -o x', 'gcc -I<checkout>/include -o x'],
+      ['-isystem/tmp/rove-review-Ab12Cd/checkout/i', '-isystem<checkout>/i'],
+      ['-Wl,-L/tmp/rove-review-Ab12Cd/checkout/lib', '-Wl,-L<checkout>/lib'],
+      ['[-I/tmp/rove-review-Ab12Cd/checkout/i]', '[-I<checkout>/i]'],
+      ['x:-I/tmp/rove-review-Ab12Cd/checkout/i', 'x:-I<checkout>/i'],
+      ['--sysroot/tmp/rove-review-Ab12Cd/checkout/s', '--sysroot<checkout>/s'],
+    ]) {
+      expect(run(sentinelCheckout('linux'), printed).title).toBe(expected);
+      expect(run(other('linux'), printed.replace(/Ab12Cd/g, 'Zz99Yy')).title).toBe(expected);
+    }
     expect(run(windows(), `cl /I${windowsCheckout}\\inc`).title).toBe('cl /I<checkout>\\inc');
-    // Not a one-letter folder before a POSIX path, nor an option inside a word.
+    expect(run(windows(), `/Fo${windowsCheckout}\\x.obj`).title).toBe('/Fo<checkout>\\x.obj');
+    expect(run(windows(), `[-isystem${windowsCheckout}\\inc]`).title).toBe('[-isystem<checkout>\\inc]');
+    // Not a one-letter folder before a POSIX path, nor an option inside a word or a path.
     const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
-    expect(run(plain, ' /b/tmp/x/checkout/a').title).toBe(' /b/tmp/x/checkout/a');
-    expect(run(plain, 'x-I/tmp/x/checkout/a').title).toBe('x-I/tmp/x/checkout/a');
+    for (const kept of [' /b/tmp/x/checkout/a', 'x-I/tmp/x/checkout/a', '/a/-b/tmp/x/checkout/a', 'see the-docs/tmp/x/checkout/a']) {
+      expect(run(plain, kept).title).toBe(kept);
+    }
+    // Many options before the folder's name cost a bounded check each.
+    const started = Date.now();
+    const options = `${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`;
+    expect(run(sentinelCheckout('linux'), options).title).toBe(options);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it('reads a URL\'s escapes in either case and the name\'s own letters as the file system does', () => {

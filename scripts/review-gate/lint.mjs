@@ -75,15 +75,23 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // URL's escaped one, %2F or %5C), a quote, a colon or the period that ends
   // a sentence.
   const end = '(?![\\w+~-]|%(?!2[Ff]|5[Cc])|\\.[\\w])';
-  // A path starts here: not inside a longer path or word. Or glued to a
-  // one-letter option, as a compiler prints an include path (-I/usr/..., and
-  // before a drive /IC:\...), at the start of the text or after a space, a
-  // quote, ( or =.
-  const option = '(?<=(?:^|[\\s"\'`(=])-[A-Za-z])|(?<=(?:^|[\\s"\'`(=])/[A-Za-z])(?=[A-Za-z]:)';
+  // Where a path, or the file URL that holds it, starts. Delimited: at the
+  // start of the text or right after a space, a straight quote or backquote,
+  // a bracket or brace, < or >, =, :, a comma, ; or |.
+  const delimited = '(?<![^\\s"\'`()<>\\[\\]{}=:,;|])';
+  // Or glued to an option, as a compiler prints a path: a word of up to 16
+  // letters after - or -- (-I/usr/..., -isystem/usr/..., -Wl,-L/usr/...), or
+  // after / and before a drive (/IC:\..., /FoC:\...); the option itself
+  // starts after anything but a path's own characters. Each quantifier is
+  // bounded, so the check costs the same at every place in a long text.
+  const option = '(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z]:)';
+  // A file URL's scheme, delimited, with however many slashes it kept (or
+  // JSON's escaped ones), is part of the match, so the URL comes out one
+  // way: file:///<checkout>.
+  const scheme = `${delimited}[Ff][Ii][Ll][Ee]:[\\\\/]{0,6}`;
+  // A path in one of the forms above starts anywhere outside a longer path or
+  // word (after the \\?\ prefix too), or glued to an option.
   const start = `(?:(?<![\\w.~%-])|${option})`;
-  // A file URL's scheme, with however many slashes it kept, is part of the
-  // match, so the URL comes out one way: file:///<checkout>.
-  const scheme = '(?<![\\w-])[Ff][Ii][Ll][Ee]:/{0,3}';
   // A URL's escapes read the same in either case (%7E, %7e), whatever case
   // the file system gives the name's own letters.
   const anyCase = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
@@ -113,18 +121,16 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // checkout, in a form the patterns above do not know: a URL's %7E short
   // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
   // name is in every form, unencoded, right after a separator. The path
-  // starts at a drive, a root or a file URL, at the start of the text or
-  // right after a space, a straight quote or backquote, a bracket or brace,
-  // < or >, =, :, a comma, ; or |, or glued to a one-letter option as above,
-  // and holds none of those within the 256
-  // characters before the folder. It runs only on text that holds the
-  // folder's name, so a long message costs a bounded scan a start.
+  // starts at a drive, a root or a file URL, delimited or glued to an option
+  // as above, and holds no delimiter within the 256 characters before the
+  // folder. It runs only on text that holds the folder's name, so a long
+  // message costs a bounded scan a start.
   const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
   const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
   if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
     const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
     const anyForm = new RegExp(
-      `(?:(?<![^\\s"'\`()<>\\[\\]{}=:,;|])|${option})(?:[Ff][Ii][Ll][Ee]:/{0,3})?(?:[A-Za-z](?::|%3[Aa]))?${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
+      `(?:${scheme}|${delimited}|${option})(?:[A-Za-z](?::|%3[Aa]))?${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
       flags,
     );
     anyForm.needle = flags.includes('i') ? parent.toLowerCase() : parent;
