@@ -26,7 +26,7 @@ import {
   runGit,
 } from './git.mjs';
 import { buildPrStructuralDigest, buildReferenceMapData } from './refmap.mjs';
-import { runDeterministicLanes } from './lint.mjs';
+import { checkoutPathPatterns, runDeterministicLanes, withCheckoutPaths } from './lint.mjs';
 import {
   canonicalChangedPath,
   describePriorBlocker,
@@ -1286,7 +1286,8 @@ async function settleFromReport(settle) {
       patch,
       baseSha,
       stateRoot: context.stateRoot,
-    })).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }));
+    })).then((value) => withCheckoutPaths(value, checkoutPathPatterns(worktree.checkout)))
+      .then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }));
     if (lanesSettled.status === 'rejected') {
       const laneCode = processTreeCleanupFailureCode(lanesSettled.reason) || null;
       throw await buildFailClosedError({
@@ -2260,7 +2261,8 @@ async function runGateWithLease({
         patch,
         baseSha,
         stateRoot: context.stateRoot,
-      }))).then(
+      }).then((value) => withCheckoutPaths(value, checkoutPathPatterns(worktree.checkout)))))
+      .then(
       (value) => ({ status: 'fulfilled', value }),
       (reason) => ({ status: 'rejected', reason }),
     );

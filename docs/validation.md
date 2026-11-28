@@ -1,5 +1,18 @@
 # Standalone validation record
 
+## 1.21.3 a lane finding names the review checkout by a token — 2026-11-28
+
+Deterministic tests, each failing without its fix: `lint.test.ts` names the checkout by its
+token in every form a tool prints it (a forward-slash import, another case, JSON's doubled
+backslashes, the long-path prefix with a resolved long name holding a space, a percent-encoded
+file URL, a sentence ending after it) and in every text field, makes a file inside it relative
+and leaves a sibling folder, another local path and a relative path as printed, matches case
+only on Windows, matches both a POSIX path and its resolved form, and builds no pattern for a
+top-level folder; `gate.test.ts` names the checkout by its token in a real `runGate` round's
+report and comment with the finding's file relative, and gives a finding quoting two rounds'
+different checkouts the same identity. 1,179 tests passed in 42 files on Windows on the
+development host, and the package smoke passed (`rove-sentinel@1.21.3`).
+
 ## 1.21.2 three watcher fixes — 2026-11-27
 
 `process.test.ts`'s output-limit test gives its child up to 30 seconds of its own, so it no

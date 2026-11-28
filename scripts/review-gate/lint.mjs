@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { access, open, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -53,6 +54,66 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
     proposed_test: `Run ${source} on the file; the hit disappears once fixed.`,
     source,
     adjudicatedDisposition: 'deterministic',
+  };
+}
+
+/**
+ * The forms a tool can print the review checkout in (1.21.3): as given and as
+ * the filesystem resolves it (a short or long Windows name, macOS /private),
+ * with either separator, doubled backslashes as in JSON, or percent-encoded
+ * as in a file URL. One pattern a form, longest first, each ending where the
+ * folder name ends. Only this exact, per-review folder is matched: a general
+ * search for local paths misses forms and hides ordinary text.
+ */
+export function checkoutPathPatterns(checkout, { platform = process.platform, resolve = (target) => realpathSync.native(target) } = {}) {
+  if (typeof checkout !== 'string' || !checkout) return [];
+  const forms = new Set([checkout]);
+  try { forms.add(resolve(checkout)); } catch {}
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const end = '(?![\\w+-]|\\.[\\w])';
+  const sources = new Set();
+  for (const form of forms) {
+    const parts = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
+    if (parts.filter(Boolean).length < 2) continue;
+    sources.add(parts.map(escape).join('[\\\\/]+'));
+    const encoded = parts.map((part) => encodeURI(part));
+    if (encoded.join('/') !== parts.join('/')) sources.add(encoded.map(escape).join('/'));
+  }
+  const flags = platform === 'win32' ? 'gi' : 'g';
+  return [...sources]
+    .sort((a, b) => b.length - a.length)
+    .map((source) => new RegExp(`${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
+}
+
+/**
+ * A lane result whose findings name the review checkout by `<checkout>`
+ * (1.21.3). A tool's message can quote the checkout, which sits under the
+ * user's temporary folder and changes every round: the token keeps that
+ * folder out of a published comment and keeps a finding's identity, which
+ * its title is part of, the same from one round to the next. A finding's
+ * file inside the checkout becomes relative to it. Other local paths are left
+ * as the tool printed them. Pure.
+ */
+export function withCheckoutPaths(result, patterns) {
+  if (!result || !Array.isArray(result.findings) || !patterns.length) return result;
+  const clean = (value) => (typeof value === 'string'
+    ? patterns.reduce((text, pattern) => text.replace(pattern, '<checkout>'), value)
+    : value);
+  return {
+    ...result,
+    findings: result.findings.map((finding) => {
+      const file = clean(finding.file);
+      return {
+        ...finding,
+        title: clean(finding.title),
+        reason: clean(finding.reason),
+        scenario: clean(finding.scenario),
+        proposed_test: clean(finding.proposed_test),
+        file: typeof file === 'string' && /^<checkout>[\\/]+/.test(file)
+          ? file.replace(/^<checkout>[\\/]+/, '').replace(/\\/g, '/')
+          : file,
+      };
+    }),
   };
 }
 

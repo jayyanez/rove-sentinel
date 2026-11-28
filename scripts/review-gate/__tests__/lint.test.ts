@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  checkoutPathPatterns,
   markdownlintModuleUrl,
   deterministicFinding,
   clippyCratesFor,
@@ -12,6 +13,7 @@ import {
   runClippyLane,
   runDeterministicLanes,
   runMarkdownlintLane,
+  withCheckoutPaths,
 } from '../lint.mjs';
 import { addedLinesByFile } from '../shards.mjs';
 
@@ -380,5 +382,44 @@ describe('deterministic lanes', () => {
     expect(deterministicFinding({ source: 's', index: 0, rule: 'R', title: 't', file: 'a\\b.md', line: 0, detail: '' })).toMatchObject({
       file: 'a/b.md', line: null, priority: 'P3',
     });
+  });
+});
+
+describe('the review checkout in a lane finding (1.21.3)', () => {
+  const checkout = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout`;
+  // The filesystem resolves it to a long name with a space, as a user name can be.
+  const patterns = checkoutPathPatterns(checkout, { platform: 'win32', resolve: () => String.raw`C:\Users\Example User\AppData\Local\Temp\2\rove-review-AbC\checkout` });
+  const finding = (fields: Record<string, string>) => withCheckoutPaths({ lanes: [], findings: [{ title: 't', reason: 'r', scenario: 's', proposed_test: 'p', file: 'src/a.ts', ...fields }] }, patterns).findings[0];
+
+  it('names the checkout by its token in every form a tool prints it', () => {
+    for (const [printed, expected] of [
+      [String.raw`import("C:/Users/example/AppData/Local/Temp/2/rove-review-AbC/checkout/src/a").A`, 'import("<checkout>/src/a").A'],
+      [String.raw`c:\users\EXAMPLE\appdata\local\temp\2\rove-review-abc\checkout\src\a.ts`, String.raw`<checkout>\src\a.ts`],
+      [String.raw`"C:\\Users\\example\\AppData\\Local\\Temp\\2\\rove-review-AbC\\checkout\\a"`, String.raw`"<checkout>\\a"`],
+      [String.raw`couldn't read \\?\C:\Users\Example User\AppData\Local\Temp\2\rove-review-AbC\checkout\Cargo.toml`, String.raw`couldn't read \\?\<checkout>\Cargo.toml`],
+      ['at file:///C:/Users/Example%20User/AppData/Local/Temp/2/rove-review-AbC/checkout/src/a.js:3', 'at file:///<checkout>/src/a.js:3'],
+      [String.raw`cannot open C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout.`, 'cannot open <checkout>.'],
+    ]) {
+      expect(finding({ title: printed }).title).toBe(expected);
+    }
+    // Text, reason, scenario and proposed test alike.
+    expect(finding({ reason: `${checkout}\\b.ts`, scenario: `${checkout}\\c.ts`, proposed_test: `${checkout}\\d.ts` })).toMatchObject({ reason: String.raw`<checkout>\b.ts`, scenario: String.raw`<checkout>\c.ts`, proposed_test: String.raw`<checkout>\d.ts` });
+  });
+
+  it('makes a file inside the checkout relative to it, and leaves everything else as printed', () => {
+    expect(finding({ file: String.raw`${checkout}\src\lib\b.ts` }).file).toBe('src/lib/b.ts');
+    expect(finding({ file: 'src/lib/b.ts' }).file).toBe('src/lib/b.ts');
+    for (const other of [String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-AbC\checkout2\x`, String.raw`C:\Users\example\.cargo\registry\x.rs`, 'checkout/src/a.ts']) {
+      expect(finding({ title: other }).title).toBe(other);
+    }
+  });
+
+  it('matches case only where the filesystem ignores it, and never a top-level folder alone', () => {
+    const posix = checkoutPathPatterns('/tmp/rove-review-AbC/checkout', { platform: 'linux', resolve: () => '/private/tmp/rove-review-AbC/checkout' });
+    const clean = (text: string) => withCheckoutPaths({ findings: [{ title: text }] }, posix).findings[0].title;
+    expect(clean('/private/tmp/rove-review-AbC/checkout/a and /tmp/rove-review-AbC/checkout/b')).toBe('<checkout>/a and <checkout>/b');
+    expect(clean('/tmp/rove-review-abc/checkout/a')).toBe('/tmp/rove-review-abc/checkout/a');
+    expect(checkoutPathPatterns('/checkout', { platform: 'linux', resolve: () => '/checkout' })).toEqual([]);
+    expect(checkoutPathPatterns('', { platform: 'linux' })).toEqual([]);
   });
 });

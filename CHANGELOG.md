@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.21.3 — A lane finding names the review checkout by a token
+
+Nothing needs doing to receive it: it arrives as an ordinary automatic update. As in every
+release that increments the engine version, upgrading refreshes the installed policy snapshot
+digest, so a branch's next review after the update is a new lineage.
+
+- **A lane finding names the review checkout `<checkout>`.** A deterministic lane's finding is
+  its tool's message, and a tool can quote the review checkout, which sits under the user's
+  temporary folder and changes every round. That put the folder (and the user's name in it)
+  into a published comment, and gave the same finding a new identity every round, so a repair
+  round could count it as new. The checkout is now named `<checkout>` in a lane finding's
+  title, reason, scenario and proposed test, in every form a tool prints it: either
+  separator, doubled backslashes as in JSON, a percent-encoded file URL, the `\\?\` prefix,
+  and the short or long name the filesystem resolves it to. A finding's file inside the
+  checkout becomes relative to it. Only that exact folder is matched, where its name ends;
+  other local paths a tool prints are published as written.
+
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 
 Three fixes found after 1.21.1. Nothing needs doing to receive them: they arrive as an ordinary
