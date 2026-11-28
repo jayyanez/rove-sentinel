@@ -72,17 +72,37 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const end = '(?![\\w+-]|\\.[\\w])';
   const sources = new Set();
+  // An absolute POSIX path keeps one separator of its own, so a file URL's
+  // slashes stay (file://<checkout>).
+  const joined = (parts, separator) => (parts[0] === ''
+    ? `[\\\\/]${parts.slice(1).map(escape).join(separator)}`
+    : parts.map(escape).join(separator));
   for (const form of forms) {
     const parts = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
     if (parts.filter(Boolean).length < 2) continue;
-    sources.add(parts.map(escape).join('[\\\\/]+'));
-    const encoded = parts.map((part) => encodeURI(part));
-    if (encoded.join('/') !== parts.join('/')) sources.add(encoded.map(escape).join('/'));
+    sources.add(joined(parts, '[\\\\/]+'));
+    try {
+      const encoded = parts.map((part) => encodeURI(part));
+      if (encoded.join('/') !== parts.join('/')) sources.add(joined(encoded, '/'));
+    } catch {
+      // A name encodeURI cannot encode (a lone surrogate) has no URL form.
+    }
   }
-  const flags = platform === 'win32' ? 'gi' : 'g';
-  return [...sources]
+  // Windows and macOS ignore case in file names by default.
+  const flags = platform === 'win32' || platform === 'darwin' ? 'gi' : 'g';
+  const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
     .map((source) => new RegExp(`${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
+  // Last, any path that ends in this review's own random folder and its
+  // checkout, whatever comes before it: a short or long name, a URL's
+  // %7E or c%3A, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random name
+  // is in every form, unencoded. The path runs back to the nearest space,
+  // quote or bracket.
+  const parent = path.basename(path.dirname(checkout.replace(/[\\/]+$/, '')));
+  if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && path.basename(checkout.replace(/[\\/]+$/, '')) === 'checkout') {
+    patterns.push(new RegExp(`[^\\s"'\`()<>|,;=]*${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`, 'gi'));
+  }
+  return patterns;
 }
 
 /**

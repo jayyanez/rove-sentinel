@@ -1,17 +1,23 @@
 # Standalone validation record
 
-## 1.21.3 a lane finding names the review checkout by a token — 2026-11-28
+## 1.21.3 a lane finding names the review checkout by a token — 2026-11-27
 
 Deterministic tests, each failing without its fix: `lint.test.ts` names the checkout by its
-token in every form a tool prints it (a forward-slash import, another case, JSON's doubled
-backslashes, the long-path prefix with a resolved long name holding a space, a percent-encoded
-file URL, a sentence ending after it) and in every text field, makes a file inside it relative
-and leaves a sibling folder, another local path and a relative path as printed, matches case
-only on Windows, matches both a POSIX path and its resolved form, and builds no pattern for a
-top-level folder; `gate.test.ts` names the checkout by its token in a real `runGate` round's
-report and comment with the finding's file relative, and gives a finding quoting two rounds'
-different checkouts the same identity. 1,179 tests passed in 42 files on Windows on the
-development host, and the package smoke passed (`rove-sentinel@1.21.3`).
+token in the forms it is given and resolved in (a forward-slash import, another case, JSON's
+doubled backslashes, the long-path prefix with a resolved name holding a space, a
+percent-encoded file URL, a sentence ending after it) and in every text field; through the
+review folder's random name in a Node file URL's `%7E` short name, an LSP `c%3A` URL, an MSYS
+`/c/` and a WSL `/mnt/c/` path; makes a file inside it relative and leaves a sibling folder,
+another local path and a relative path as printed; keeps a POSIX file URL's slashes; matches
+case on Windows and macOS only; does not throw on a name a URL cannot encode; and builds no
+pattern for a top-level folder or a random-folder pattern for another folder. `gate.test.ts`
+names the checkout by its token in a real `runGate` round's report and comment with the file
+relative. `settleDeferrals.test.ts` keeps a lane finding quoting each round's checkout the same
+finding: persisting in the next round, and a deferral of it applied by a settlement whose lanes
+run in another checkout (it fails without either call site's wrapper). A live probe on Windows
+with Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,183 tests passed in 42
+files on Windows on the development host, and the package smoke passed
+(`rove-sentinel@1.21.3`).
 
 ## 1.21.2 three watcher fixes — 2026-11-27
 

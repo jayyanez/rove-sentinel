@@ -10,12 +10,14 @@ digest, so a branch's next review after the update is a new lineage.
   its tool's message, and a tool can quote the review checkout, which sits under the user's
   temporary folder and changes every round. That put the folder (and the user's name in it)
   into a published comment, and gave the same finding a new identity every round, so a repair
-  round could count it as new. The checkout is now named `<checkout>` in a lane finding's
-  title, reason, scenario and proposed test, in every form a tool prints it: either
-  separator, doubled backslashes as in JSON, a percent-encoded file URL, the `\\?\` prefix,
-  and the short or long name the filesystem resolves it to. A finding's file inside the
-  checkout becomes relative to it. Only that exact folder is matched, where its name ends;
-  other local paths a tool prints are published as written.
+  round counted it as new rather than persisting, and a deferral did not follow it. The
+  checkout is now named `<checkout>` in a lane finding's title, reason, scenario and proposed
+  test: in the forms it is given and resolved in (either separator, JSON's doubled
+  backslashes, percent-encoded, the `\\?\` prefix; case-insensitively on Windows and macOS),
+  and, through the review folder's own random name, in any other form that names it (a file
+  URL's `%7E` or `c%3A`, an MSYS `/c/` or WSL `/mnt/c/` drive). A finding's file inside the
+  checkout becomes relative to it. Only this review's folder is matched, where its name ends;
+  other local paths a tool prints are published as written, as is a model finding's text.
 
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 

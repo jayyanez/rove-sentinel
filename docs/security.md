@@ -50,8 +50,8 @@ name accounts by label only. A GitHub comment names no account, and an ERROR
 comment publishes no error text (1.21.1); a deterministic lane that did not
 finish is named in the comment's summary by its status, never by its note
 (1.21.2); a lane finding names the review checkout `<checkout>` (1.21.3), and
-other local paths a tool prints are published as written. A credential
-variable that overrides the folder (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`,
+other local paths a tool prints, and a model finding's text, are published as
+written. A credential variable that overrides the folder (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`,
 `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`) refuses a review that would use that
 provider's accounts, so a label never names the wrong account. `install`
 writes a named accounts file's path into the local scheduled watcher, never

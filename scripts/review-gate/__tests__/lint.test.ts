@@ -423,3 +423,36 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     expect(checkoutPathPatterns('', { platform: 'linux' })).toEqual([]);
   });
 });
+
+describe('the review checkout in any form a tool prints it (1.21.3)', () => {
+  // Sentinel's own folder: rove-review- and six random characters.
+  const checkout = String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+  const patterns = checkoutPathPatterns(checkout, { platform: 'win32', resolve: () => checkout });
+  const clean = (text: string) => withCheckoutPaths({ findings: [{ title: text }] }, patterns).findings[0].title;
+
+  it('names it by its own random folder whatever comes before it', () => {
+    for (const [printed, expected] of [
+      ['at file:///C:/Users/example/APPDAT%7E1/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.js:3', 'at <checkout>/src/a.js:3'],
+      ['file:///c%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts', '<checkout>/src/a.ts'],
+      ['/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts:1', '<checkout>/src/a.ts:1'],
+      ['(/mnt/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/src/a.ts)', '(<checkout>/src/a.ts)'],
+    ]) {
+      expect(clean(printed)).toBe(expected);
+    }
+    // Another folder of the same temporary folder is not this review's.
+    expect(clean(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`)).toBe(String.raw`C:\Users\example\APPDAT~1\Local\Temp\2\rove-review-Ab12Cd\checkout2\x`);
+  });
+
+  it('keeps a file URL\'s own slashes on POSIX, and ignores case on macOS', () => {
+    const posix = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
+    expect(withCheckoutPaths({ findings: [{ title: 'file:///tmp/x/checkout/a.js' }] }, posix).findings[0].title).toBe('file://<checkout>/a.js');
+    const mac = checkoutPathPatterns('/tmp/x/checkout', { platform: 'darwin', resolve: () => '/tmp/x/checkout' });
+    expect(withCheckoutPaths({ findings: [{ title: '/TMP/X/checkout/a.js' }] }, mac).findings[0].title).toBe('<checkout>/a.js');
+  });
+
+  it('builds patterns for a name a URL cannot encode, and no random-folder pattern for any other folder', () => {
+    expect(() => checkoutPathPatterns('/tmp/x\uD800y/checkout', { platform: 'linux', resolve: () => '/tmp/x\uD800y/checkout' })).not.toThrow();
+    const other = checkoutPathPatterns('/tmp/elsewhere/checkout', { platform: 'linux', resolve: () => '/tmp/elsewhere/checkout' });
+    expect(withCheckoutPaths({ findings: [{ title: '/srv/elsewhere/checkout/a' }] }, other).findings[0].title).toBe('/srv/elsewhere/checkout/a');
+  });
+});
