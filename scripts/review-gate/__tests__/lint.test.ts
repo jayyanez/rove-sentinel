@@ -453,6 +453,9 @@ describe('the review checkout in any form a tool prints it (1.21.3)', () => {
     expect(clean('x'.repeat(1_000_000))).toBe('x'.repeat(1_000_000));
     const long = `/c/${'y'.repeat(1_000_000)}/rove-review-Ab12Cd/checkoutX`;
     expect(clean(long)).toBe(long);
+    // Many places a path could start, each before the folder's name.
+    const starts = `${'[/zzzzzzzzzz'.repeat(70_000)}rove-review-Ab12Cd`;
+    expect(clean(starts)).toBe(starts);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 

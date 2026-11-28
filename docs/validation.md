@@ -8,18 +8,18 @@ doubled backslashes, the long-path prefix with a resolved name holding a space, 
 percent-encoded file URL, a sentence ending after it) and in every text field; through the
 review folder's random name in a Node file URL's `%7E` short name, an LSP `c%3A` URL, an MSYS
 `/c/` and a WSL `/mnt/c/` path, taking only the path (after `error:`, in a `PATH=` list, two
-paths joined by `:`) and scanning a megabyte of one word in bounded time (an earlier form of
-that pattern, with an open prefix, took 19 s on 160,000 characters); makes a file inside it
-relative and leaves a sibling folder, another local path and a relative path as printed; keeps a
-POSIX file URL's slashes; matches case on Windows and macOS only; does not throw on a name a URL
-cannot encode; and builds no pattern for a top-level folder or a random-folder pattern for
-another folder. `gate.test.ts` names the checkout by its token in a real `runGate` round's
-report and comment with the file relative. `settleDeferrals.test.ts` keeps a lane finding
-quoting each round's checkout the same finding: persisting in the next round, and a deferral of
-it applied by a settlement whose lanes run in another checkout (it fails without either call
-site's wrapper). A live probe on Windows with Node 24 named a real 8.3 checkout by its token in
-Node's file URL. 1,184 tests passed in 42 files on Windows on the development host, and the
-package smoke passed (`rove-sentinel@1.21.3`). 
+paths joined by `:`) and scanning a megabyte of one word, and of many places a path could start,
+in bounded time (an earlier form of that pattern, with an open prefix, took 19 s on 160,000
+characters); makes a file inside it relative and leaves a sibling folder, another local path and
+a relative path as printed; keeps a POSIX file URL's slashes; matches case on Windows and macOS
+only; does not throw on a name a URL cannot encode; and builds no pattern for a top-level folder
+or a random-folder pattern for another folder. `gate.test.ts` names the checkout by its token in
+a real `runGate` round's report and comment with the file relative. `settleDeferrals.test.ts`
+keeps a lane finding quoting each round's checkout the same finding: persisting in the next
+round, and a deferral of it applied by a settlement whose lanes run in another checkout (it
+fails without either call site's wrapper). A live probe on Windows with Node 24 named a real 8.3
+checkout by its token in Node's file URL. 1,184 tests passed in 42 files on Windows on the
+development host, and the package smoke passed (`rove-sentinel@1.21.3`).
 
 ## 1.21.2 three watcher fixes — 2026-11-27
 

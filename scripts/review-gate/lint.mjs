@@ -98,14 +98,14 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
   // name is in every form, unencoded. The path starts at a drive, a root, a
   // file URL or the long-path prefix, right after a space, a quote, a bracket,
-  // = or : (a PATH list), and holds no space or quote. Its prefix is bounded,
+  // = or : (a PATH list), and holds none of those. Its prefix is bounded,
   // and the pattern runs only on text that holds the random name, so a long
   // message costs a bounded scan, not a quadratic one.
   const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
   const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
   if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
     const anyForm = new RegExp(
-      `(?<![^\\s"'\`(<\\[=:,;|])(?:file:/{2,3}|\\\\\\\\\\?\\\\)?(?:[A-Za-z](?::|%3A))?[\\\\/][^\\s"'\`()<>|,;=:]{0,1024}?${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`,
+      `(?<![^\\s"'\`(<\\[=:,;|])(?:file:/{2,3}|\\\\\\\\\\?\\\\)?(?:[A-Za-z](?::|%3A))?[\\\\/][^\\s"'\`()<>\\[\\]|,;=:]{0,256}?${escape(parent)}(?:[\\\\/]+|%2F|%5C)checkout${end}`,
       'gi',
     );
     anyForm.needle = parent.toLowerCase();
