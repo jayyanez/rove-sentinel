@@ -543,19 +543,32 @@ describe('where a checkout path starts and ends (1.21.3)', () => {
       expect(run(sentinelCheckout('linux'), printed).title).toBe(expected);
       expect(run(other('linux'), printed.replace(/Ab12Cd/g, 'Zz99Yy')).title).toBe(expected);
     }
-    expect(run(windows(), `cl /I${windowsCheckout}\\inc`).title).toBe('cl /I<checkout>\\inc');
-    expect(run(windows(), `/Fo${windowsCheckout}\\x.obj`).title).toBe('/Fo<checkout>\\x.obj');
-    expect(run(windows(), `[-isystem${windowsCheckout}\\inc]`).title).toBe('[-isystem<checkout>\\inc]');
+    const otherWindows = windowsCheckout.replace('Ab12Cd', 'Zz99Yy');
+    const windows2 = checkoutPathPatterns(otherWindows, { platform: 'win32', resolve: () => otherWindows });
+    for (const [checkout, patterns] of [[windowsCheckout, windows()], [otherWindows, windows2]] as const) {
+      // The exact form, and the random folder's (a short name that was not resolved).
+      for (const path of [checkout, checkout.replace('AppData', 'APPDAT~1')]) {
+        expect(run(patterns, `cl /I${path}\\inc`).title).toBe('cl /I<checkout>\\inc');
+        expect(run(patterns, `/Fo${path}\\x.obj`).title).toBe('/Fo<checkout>\\x.obj');
+        expect(run(patterns, `[-isystem${path}\\inc]`).title).toBe('[-isystem<checkout>\\inc]');
+      }
+    }
     // Not a one-letter folder before a POSIX path, nor an option inside a word or a path.
     const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
     for (const kept of [' /b/tmp/x/checkout/a', 'x-I/tmp/x/checkout/a', '/a/-b/tmp/x/checkout/a', 'see the-docs/tmp/x/checkout/a']) {
       expect(run(plain, kept).title).toBe(kept);
     }
+    // A PATH list's /bin: or a linker's /OUT: is not an option glued to a drive.
+    const msys = '/c/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout';
+    expect(run(windows(), `PATH=/usr/bin:/bin:${msys}/node_modules/.bin`).title).toBe('PATH=/usr/bin:/bin:<checkout>/node_modules/.bin');
+    expect(run(sentinelCheckout('linux'), `PATH=/bin:/mnt${msys}/bin`).title).toBe('PATH=/bin:<checkout>/bin');
+    expect(run(windows(), `link /OUT:${msys}/a.exe /LIBPATH:${msys}/lib`).title).toBe('link /OUT:<checkout>/a.exe /LIBPATH:<checkout>/lib');
     // Many options before the folder's name cost a bounded check each.
     const started = Date.now();
-    const options = `${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`;
-    expect(run(sentinelCheckout('linux'), options).title).toBe(options);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    for (const options of [`${' -aaaaaaaaaaaaaaa/'.repeat(60_000)}rove-review-Ab12Cd`, `${'+-a/'.repeat(250_000)}rove-review-Ab12Cd`]) {
+      expect(run(sentinelCheckout('linux'), options).title).toBe(options);
+    }
+    expect(Date.now() - started).toBeLessThan(4_000);
   });
 
   it('reads a URL\'s escapes in either case and the name\'s own letters as the file system does', () => {

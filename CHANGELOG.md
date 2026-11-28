@@ -21,9 +21,12 @@ digest, so a branch's next review after the update is a new lineage.
   brace, `<` or `>`, `=`, `:`, `,`, `;` or `|`, and holds none of those within the 256
   characters before the folder; that pattern runs only on text holding the folder's name, and
   each place it could start costs at most that bounded scan. In every form, a path glued to
-  an option, as a compiler prints one, is matched too: after a word of up to 16 letters that
-  follows `-` or `--` (`-I/usr/…`, `-isystem/usr/…`, `-Wl,-L/usr/…`), or after `/` and before
-  a drive (`/IC:\…`, `/FoC:\…`), the option itself starting outside a path or a word. A match
+  an option, as a compiler prints one, is matched too: after `-` or `--` and a letter with up
+  to 15 more letters, digits, `_` or `-` (`-I/usr/…`, `-isystem/usr/…`, `-Wl,-L/usr/…`), or
+  after `/` and up to 15 letters before a drive (`/IC:\…`, `/FoC:\…`), the option itself
+  starting outside a path or a word; in the random folder's pattern a drive after an option
+  is followed by a backslash, as a Windows tool prints it, so a `PATH` list's `/bin:/c/…` or
+  a linker's `/OUT:/c/…` is read as a delimited path, not as an option and a drive. A match
   is a whole path and a whole folder name (not part of a longer path, nor of `checkout2`,
   `checkout~1` or `checkout.old`; a separator after it ends it, plain or escaped as `%2F` or
   `%5C`), case-insensitively on Windows and macOS only. A file URL's scheme, starting where a

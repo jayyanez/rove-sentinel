@@ -21,8 +21,10 @@ leaves a repository file named `<checkout>/…` as it is; writes a file URL only
 matched one (not after `profile:`, `Makefile:`, `/srv/file:`, `config.file:` or
 `C:\tools\file:`, nor in a literal `file://<checkout>`) and with JSON's escaped slashes; takes a
 path glued to an option (`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `--sysroot`, and before a
-drive `/I` and `/Fo`) the same way in two rounds' checkouts, but not after a one-letter folder
-nor an option inside a word or a path, and 60,000 options before the folder's name in bounded
+drive `/I`, `/Fo` and `[-isystem`, in the exact form and an unresolved short name) the same way
+in two rounds' checkouts, but not after a one-letter folder nor an option inside a word or a
+path, nor a `PATH` list's `/bin:` or a linker's `/OUT:` and `/LIBPATH:` as an option and a
+drive, and 60,000 spaced options or 250,000 dense ones before the folder's name in bounded
 time; and reads a URL's escapes in either case while keeping a name's letters' case on Linux,
 with an escaped `%2F` or `%5C` ending the folder's name. `gate.test.ts` names the checkout by its
 token in a real `runGate` round's report and comment with the file relative.
