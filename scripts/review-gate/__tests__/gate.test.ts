@@ -164,7 +164,7 @@ describe('what a pull request comment says about the lanes (1.21.2)', () => {
 });
 
 describe('a lane finding that quotes the review checkout (1.21.3)', () => {
-  it('names the checkout by its token in the report and the comment, with its file relative', async () => {
+  it('names the review folder rove-review-XXXXXX in the report and the comment', async () => {
     const repository = await makeRepository();
     const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-checkout-token-'));
     temporaryDirectories.push(stateRoot);
@@ -190,8 +190,12 @@ describe('a lane finding that quotes the review checkout (1.21.3)', () => {
     });
     expect(seenCheckout).not.toBe('');
     const leaf = path.basename(path.dirname(seenCheckout));
+    const named = path.join(path.dirname(path.dirname(seenCheckout)), 'rove-review-XXXXXX', 'checkout');
     const finding = result.findings.find((entry: { source?: string }) => entry.source === 'tsc');
-    expect(finding).toMatchObject({ file: 'src/lib/example.ts', title: `tsc: Type 'import("<checkout>/src/lib/example").A' is not assignable` });
+    expect(finding).toMatchObject({
+      file: path.join(named, 'src', 'lib', 'example.ts'),
+      title: `tsc: Type 'import("${named.split(path.sep).join('/')}/src/lib/example").A' is not assignable`,
+    });
     expect(JSON.stringify(result.findings)).not.toContain(leaf);
     expect(renderGateComment(result)).not.toContain(githubText(leaf, 200));
   });
@@ -201,7 +205,7 @@ describe('a lane finding that quotes the review checkout (1.21.3)', () => {
     const { checkoutPathPatterns, withCheckoutPaths } = await import('../lint.mjs');
     const keyFor = (checkout: string) => {
       const [finding] = withCheckoutPaths({ findings: [{ file: 'src/a.ts', title: `tsc: cannot read ${checkout}/src/a.ts` }] },
-        checkoutPathPatterns(checkout, { platform: 'linux', resolve: () => checkout })).findings;
+        checkoutPathPatterns(checkout, { platform: 'linux' })).findings;
       return findingKey(finding);
     };
     expect(keyFor('/tmp/rove-review-AAAAAA/checkout')).toBe(keyFor('/tmp/rove-review-BBBBBB/checkout'));

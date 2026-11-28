@@ -1278,7 +1278,7 @@ async function settleFromReport(settle) {
   let operationError;
   let completedResult;
   try {
-    // The checkout's forms, resolved before the lanes run in it (1.21.3).
+    // A lane finding names the review folder rove-review-XXXXXX, the same every round (1.21.3).
     const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesSettled = await clock.time('deterministic-lanes', () => deterministicLanes({
       config: reviewPolicy.config,
@@ -2253,7 +2253,7 @@ async function runGateWithLease({
       const startedAt = Date.parse(settledLanes.startedAt);
       clock.record('deterministic-lanes', Number.isFinite(startedAt) ? startedAt : Date.now(), settledLanes.ms ?? 0);
     }
-    // The checkout's forms, resolved before the lanes run in it (1.21.3).
+    // A lane finding names the review folder rove-review-XXXXXX, the same every round (1.21.3).
     const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesPromise = (settledLanes
       ? Promise.resolve(settledLanes.value)
