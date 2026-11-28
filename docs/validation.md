@@ -16,13 +16,17 @@ only; does not throw on a name a URL cannot encode; and builds no pattern for a 
 or a random-folder pattern for another folder. `lint.test.ts` also starts a path after a closing
 bracket, a brace or `>`; keeps case on Linux for the random folder too; never takes part of a
 longer path or name (a path inside another, `checkout~1`, `checkout%20x`, `checkout.old`, a
-folder ending in the random name); spells a file URL one way whichever pattern matched; and
-leaves a repository file named `<checkout>/…` as it is. `gate.test.ts` names the checkout by its
+folder ending in the random name); spells a file URL one way whichever pattern matched;
+leaves a repository file named `<checkout>/…` as it is; writes a file URL only where a pattern
+matched one (not after `profile:` or `Makefile:`, nor in a literal `file://<checkout>`); takes a
+path glued to `-I` or, before a drive, `/I`, but not after a one-letter folder or inside a word;
+and reads a URL's escapes in either case while keeping a name's letters' case on Linux, with an
+escaped `%2F` or `%5C` ending the folder's name. `gate.test.ts` names the checkout by its
 token in a real `runGate` round's report and comment with the file relative.
 `settleDeferrals.test.ts` keeps a lane finding quoting each round's checkout the same finding:
 persisting in the next round, and a deferral of it applied by a settlement whose lanes run in
 another checkout (it fails without either call site's wrapper). A live probe on Windows with
-Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,189 tests passed in 42 files
+Node 24 named a real 8.3 checkout by its token in Node's file URL. 1,192 tests passed in 42 files
 on Windows on the development host, and the package smoke passed (`rove-sentinel@1.21.3`).
 
 ## 1.21.2 three watcher fixes — 2026-11-27

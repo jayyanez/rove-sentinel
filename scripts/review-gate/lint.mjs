@@ -71,14 +71,25 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   try { forms.add(resolve(checkout)); } catch {}
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // The folder's name ends here: not inside a longer name (checkout2,
-  // checkout~1, checkout%20x, checkout.old), but before a separator, a
-  // quote, a colon or the period that ends a sentence.
-  const end = '(?![\\w+~%-]|\\.[\\w])';
-  // A path starts here: not inside a longer path or word.
-  const start = '(?<![\\w.~%-])';
+  // checkout~1, checkout%20x, checkout.old), but before a separator (or a
+  // URL's escaped one, %2F or %5C), a quote, a colon or the period that ends
+  // a sentence.
+  const end = '(?![\\w+~-]|%(?!2[Ff]|5[Cc])|\\.[\\w])';
+  // A path starts here: not inside a longer path or word. Or glued to a
+  // one-letter option, as a compiler prints an include path (-I/usr/..., and
+  // before a drive /IC:\...), at the start of the text or after a space, a
+  // quote, ( or =.
+  const option = '(?<=(?:^|[\\s"\'`(=])-[A-Za-z])|(?<=(?:^|[\\s"\'`(=])/[A-Za-z])(?=[A-Za-z]:)';
+  const start = `(?:(?<![\\w.~%-])|${option})`;
+  // A file URL's scheme, with however many slashes it kept, is part of the
+  // match, so the URL comes out one way: file:///<checkout>.
+  const scheme = '(?<![\\w-])[Ff][Ii][Ll][Ee]:/{0,3}';
+  // A URL's escapes read the same in either case (%7E, %7e), whatever case
+  // the file system gives the name's own letters.
+  const anyCase = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
+  const escapesAnyCase = (source) => source.replace(/%([0-9A-F])([0-9A-F])/g, (_, high, low) => `%${anyCase(high)}${anyCase(low)}`);
   const sources = new Set();
-  // An absolute POSIX path keeps one separator of its own, so a file URL's
-  // slashes stay (file://<checkout>).
+  // An absolute POSIX path begins with a separator of its own.
   const joined = (parts, separator) => (parts[0] === ''
     ? `[\\\\/]${parts.slice(1).map(escape).join(separator)}`
     : parts.map(escape).join(separator));
@@ -88,7 +99,7 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
     sources.add(joined(parts, '[\\\\/]+'));
     try {
       const encoded = parts.map((part) => encodeURI(part));
-      if (encoded.join('/') !== parts.join('/')) sources.add(joined(encoded, '/'));
+      if (encoded.join('/') !== parts.join('/')) sources.add(escapesAnyCase(joined(encoded, '/')));
     } catch {
       // A name encodeURI cannot encode (a lone surrogate) has no URL form.
     }
@@ -97,22 +108,23 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const flags = platform === 'win32' || platform === 'darwin' ? 'gi' : 'g';
   const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map((source) => new RegExp(`${start}${source}${end}`, /%[0-9A-F]{2}/.test(source) ? 'gi' : flags));
+    .map((source) => new RegExp(`(?:${scheme}|${start})${source}${end}`, flags));
   // Last, a path that ends in this review's own random folder and its
   // checkout, in a form the patterns above do not know: a URL's %7E short
   // name or c%3A drive, an MSYS /c/ or WSL /mnt/c/ drive. The folder's random
   // name is in every form, unencoded, right after a separator. The path
   // starts at a drive, a root or a file URL, at the start of the text or
   // right after a space, a straight quote or backquote, a bracket or brace,
-  // < or >, =, :, a comma, ; or |, and holds none of those within the 256
+  // < or >, =, :, a comma, ; or |, or glued to a one-letter option as above,
+  // and holds none of those within the 256
   // characters before the folder. It runs only on text that holds the
   // folder's name, so a long message costs a bounded scan a start.
   const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
   const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
   if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
-    const separator = '(?:[\\\\/]|%2F|%5C)';
+    const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
     const anyForm = new RegExp(
-      `(?<![^\\s"'\`()<>\\[\\]{}=:,;|])(?:file:/{2,3})?(?:[A-Za-z](?::|%3A))?${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
+      `(?:(?<![^\\s"'\`()<>\\[\\]{}=:,;|])|${option})(?:[Ff][Ii][Ll][Ee]:/{0,3})?(?:[A-Za-z](?::|%3[Aa]))?${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
       flags,
     );
     anyForm.needle = flags.includes('i') ? parent.toLowerCase() : parent;
@@ -137,10 +149,11 @@ export function withCheckoutPaths(result, patterns) {
   const clean = (value) => (typeof value === 'string'
     ? patterns.reduce((text, pattern) => (pattern.needle && !holds(text, pattern)
       ? text
+      // A pattern's match holds a file URL's scheme, so the URL has one
+      // spelling whichever pattern matched it, and the finding's identity
+      // does not depend on which one did; text no pattern matched is left
+      // as the tool wrote it.
       : text.replace(pattern, (match) => (/^file:/i.test(match) ? 'file:///<checkout>' : '<checkout>'))), value)
-      // One spelling for a file URL, however many slashes the form kept, so
-      // the finding's identity does not depend on which pattern matched.
-      .replace(/file:\/{0,3}<checkout>/gi, 'file:///<checkout>')
     : value);
   return {
     ...result,

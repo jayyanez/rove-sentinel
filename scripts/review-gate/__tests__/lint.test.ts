@@ -511,4 +511,38 @@ describe('where a checkout path starts and ends (1.21.3)', () => {
     expect(run(sentinelCheckout('linux'), 't', '<checkout>/notes.md').file).toBe('<checkout>/notes.md');
     expect(run(sentinelCheckout('linux'), 't', '/tmp/rove-review-Ab12Cd/checkout/src/b.ts').file).toBe('src/b.ts');
   });
+
+  const windowsCheckout = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+  const windows = () => checkoutPathPatterns(windowsCheckout, { platform: 'win32', resolve: () => windowsCheckout });
+
+  it('writes a file URL only where a pattern matched one, never after a word or in text it did not match', () => {
+    expect(run(windows(), `profile:${windowsCheckout}\\x`).title).toBe('profile:<checkout>\\x');
+    expect(run(windows(), `Makefile:${windowsCheckout}\\x`).title).toBe('Makefile:<checkout>\\x');
+    expect(run(windows(), 'see file://<checkout>/a and FILE:<checkout>').title).toBe('see file://<checkout>/a and FILE:<checkout>');
+    expect(run(sentinelCheckout('linux'), 'FILE:///tmp/rove-review-Ab12Cd/checkout/a').title).toBe('file:///<checkout>/a');
+  });
+
+  it('takes a path glued to a one-letter option, as a compiler prints an include path', () => {
+    expect(run(sentinelCheckout('linux'), '-I/tmp/rove-review-Ab12Cd/checkout/include').title).toBe('-I<checkout>/include');
+    expect(run(sentinelCheckout('linux'), 'gcc -I/mnt/c/x/rove-review-Ab12Cd/checkout/include -o x').title).toBe('gcc -I<checkout>/include -o x');
+    expect(run(windows(), `cl /I${windowsCheckout}\\inc`).title).toBe('cl /I<checkout>\\inc');
+    // Not a one-letter folder before a POSIX path, nor an option inside a word.
+    const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
+    expect(run(plain, ' /b/tmp/x/checkout/a').title).toBe(' /b/tmp/x/checkout/a');
+    expect(run(plain, 'x-I/tmp/x/checkout/a').title).toBe('x-I/tmp/x/checkout/a');
+  });
+
+  it('reads a URL\'s escapes in either case and the name\'s own letters as the file system does', () => {
+    const accented = '/tmp/caf\u00e9/x/checkout';
+    const linux = checkoutPathPatterns(accented, { platform: 'linux', resolve: () => accented });
+    expect(run(linux, 'file:///tmp/caf%c3%a9/x/checkout/a').title).toBe('file:///<checkout>/a');
+    expect(run(linux, 'file:///tmp/CAF%C3%A9/x/checkout/a').title).toBe('file:///tmp/CAF%C3%A9/x/checkout/a');
+    const mac = checkoutPathPatterns(accented, { platform: 'darwin', resolve: () => accented });
+    expect(run(mac, 'file:///tmp/CAF%c3%A9/x/checkout/a').title).toBe('file:///<checkout>/a');
+    // An escaped separator after the folder ends its name as a plain one does.
+    expect(run(linux, 'file:///tmp/caf%C3%A9/x/checkout%2Fa').title).toBe('file:///<checkout>%2Fa');
+    expect(run(sentinelCheckout('linux'), '/mnt/c/x/rove-review-Ab12Cd%2fcheckout%2fa').title).toBe('<checkout>%2fa');
+    const encoded = 'C:%5CUsers%5Cexample%5CAppData%5CLocal%5CTemp%5C2%5Crove-review-Ab12Cd%5Ccheckout%5Ca';
+    expect(run(windows(), encoded).title).toBe('<checkout>%5Ca');
+  });
 });
