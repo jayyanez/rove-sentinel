@@ -445,6 +445,7 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
     }
     expect(clean(patterns, `${odd}\\x.ts`)).toBe('<checkout>\\x.ts');
     expect(clean(posix(), 'file://localhost/tmp/rove-review-Ab12Cd/checkout/a')).toBe('file:///<checkout>/a');
+    expect(clean(posix(), 'at file://LOCALHOST/tmp/rove-review-Ab12Cd/checkout/a')).toBe('at file:///<checkout>/a');
     expect(clean(posix(), 'FILE:////tmp/rove-review-Ab12Cd/checkout/a')).toBe('file:///<checkout>/a');
     // A scheme is one only where a delimited path could start; text no pattern matched is kept.
     expect(clean(posix(), `PATH=/srv/file:${linux}/.bin:/usr/bin`)).toBe('PATH=/srv/file:<checkout>/.bin:/usr/bin');
@@ -473,9 +474,19 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [`(${linux}/a) [${linux}/b] {${linux}} <${linux}>`, '(<checkout>/a) [<checkout>/b] {<checkout>} <<checkout>>'],
       [`-I${linux}/i -isystem${linux}/i -Wl,-L${linux}/l [-I${linux}] x:-I${linux}`, '-I<checkout>/i -isystem<checkout>/i -Wl,-L<checkout>/l [-I<checkout>] x:-I<checkout>'],
       [`${linux}%2Fa`, '<checkout>%2Fa'],
+      // A path that climbs to it through .. segments, from its own start.
+      [`at /home/example/proj/../../..${linux}/a.ts:1`, 'at <checkout>/a.ts:1'],
+      [`-I/home/example/proj/../..${linux}/i`, '-I<checkout>/i'],
+      [`file:///home/example/./../..${linux}/a`, 'file:///<checkout>/a'],
+      [`../..${linux}/a`, '<checkout>/a'],
     ]) {
       expect(clean(posix(), printed)).toBe(expected);
     }
+    const mac = posix('darwin', '/var/folders/ab/T/rove-review-Ab12Cd/checkout', '/private/var/folders/ab/T/rove-review-Ab12Cd/checkout');
+    expect(clean(mac, 'see /Users/example/x/../../private/var/folders/ab/T/rove-review-Ab12Cd/checkout/a')).toBe('see <checkout>/a');
+    // A separator JSON-escaped three times.
+    const thrice = JSON.stringify(JSON.stringify(JSON.stringify(`${win}\\a`)));
+    expect(clean(windows(), thrice)).not.toMatch(/example|Ab12Cd/);
     for (const kept of [`${linux}2/a`, `${linux}\u00e9/a`, `${linux}_x`]) {
       expect(clean(posix(), kept)).toBe(kept);
     }
@@ -497,6 +508,9 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [`/Ic%3A${mixed.slice(2).replace(/\\/g, '%5C')}%5Cinc`, '/I<checkout>%5Cinc'],
       [`[-isystem${mixed}]`, '[-isystem<checkout>]'],
       [`PATH=/bin:/mnt/c/Users/example/APPDAT~1/Local/Temp/2/rove-review-Ab12Cd/checkout/bin`, 'PATH=/bin:<checkout>/bin'],
+      // A URL path's encoded drive, without a scheme before it.
+      [`at /c%3A/${forward(mixed.slice(3))}/a.ts`, 'at <checkout>/a.ts'],
+      [`"path":"/c%3A/${forward(mixed.slice(3))}/a"`, '"path":"<checkout>/a"'],
     ]) {
       expect(clean(patterns, printed)).toBe(expected);
     }
@@ -533,6 +547,8 @@ describe('the review checkout in a lane finding (1.21.3)', () => {
       [windows(), `${'[/zzzzzzzzzz'.repeat(80_000)}rove-review-Ab12Cd`],
       [windows(), `${'file:'.repeat(200_000)}Ab12Cd`],
       [windows(), `${'%5C'.repeat(300_000)}Ab12Cd`],
+      [posix(), `${' /a/..'.repeat(160_000)}/Ab12Cd`],
+      [posix(), `${' /c%3A'.repeat(160_000)}/Ab12Cd`],
     ]) {
       expect(clean(patterns, text)).toBe(text);
     }

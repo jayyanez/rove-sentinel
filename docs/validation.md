@@ -10,19 +10,24 @@ given and resolved in (a forward-slash import, a short name, another case, JSON'
 backslashes, the `\\?\` prefix, a sentence ending after it, macOS's `/private` and case), and
 keeps case on Linux; reads a file URL as encoders spell it for a temporary folder holding
 `[`, `]`, `#` and a space (encodeURI, brackets and `#` encoded, brackets kept, escapes in
-lower case, `FILE://localhost/`, JSON's escaped slashes) and writes it `file:///<checkout>`,
+lower case, `FILE://localhost/`, `LOCALHOST` on Linux, JSON's escaped slashes) and writes it
+`file:///<checkout>`,
 but not a `file:` after `/srv/`, `config.` or `profile:` nor a literal `file://<checkout>`;
 reads a drive as `C:`, `c%3A`, MSYS's `/c/` and WSL's `/mnt/c/`, fully encoded too, and a UNC
 share, also after `\\?\UNC\` and in a file URL; starts at the path's root after a run of
 slashes, `error:`, a `PATH=` list, a path joined by `:`, brackets, braces, `<` and options
 (`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `/I`, `/Fo`), and after a `PATH` list's `/bin:`
-or a linker's `/OUT:` and `/LIBPATH:`; ends before `%2F` but not inside `checkout2`,
-`checkouté` or `checkout_x`; finds a short and a long name mixed by the folder's own name
-(after `-I`, `/I`, `/Ic%3A`, `[-isystem`, in a Node `%7E` URL and a WSL `PATH` list) but not
+or a linker's `/OUT:` and `/LIBPATH:`; starts a path that climbs to it through `.` and `..`
+at that path's own start (after a space, `-I`, a file URL's scheme, a relative `../..`, and on
+macOS through `/private`); reads a separator JSON-escaped three times; ends before `%2F` but
+not inside `checkout2`, `checkouté` or `checkout_x`; finds a short and a long name mixed by
+the folder's own name (after `-I`, `/I`, `/Ic%3A`, `[-isystem`, in a Node `%7E` URL, a WSL
+`PATH` list and a URL path's `/c%3A/` without a scheme) but not
 another case on Linux or another review's folder; gives six forms the same title with two
 rounds' checkouts and none of the folder or user name; does not throw on a name a URL cannot
-encode; and scans eight adversarial megabytes (one word, slashes, repeated folder names,
-dense and spaced options, brackets, schemes, escaped separators) in bounded time (an earlier
+encode; and scans ten adversarial inputs of about a megabyte (one word, slashes, repeated
+folder names, dense and spaced options, brackets, schemes, escaped separators, `..` climbs and
+encoded drives) in bounded time (an earlier
 form of the fallback, with an open prefix, took 19 s on 160,000 characters). `gate.test.ts`
 names the checkout by its token in a real `runGate` round's report and comment with the file
 relative, and keeps a finding's key the same with two rounds' checkouts.

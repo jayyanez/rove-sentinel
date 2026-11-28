@@ -66,16 +66,18 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
  * path ends in it, and nothing beside it is named checkout-something. So a
  * match needs no boundary before it. It starts at the path's root, wherever
  * the path sits in the text (an option or a word glued before it stays as
- * printed), and ends before a name's character (a letter, a digit, _ or one
- * beyond ASCII). Any other checkout gets no patterns.
+ * printed), or at the start of a POSIX path that climbs to it through . or
+ * .. segments, and ends before a name's character (a letter, a digit, _ or
+ * one beyond ASCII). Any other checkout gets no patterns.
  *
  * One exact pattern a form the checkout is given or resolved in (a short or a
  * long Windows name, macOS /private): each character as printed or
  * percent-encoded, its escapes in either case, as any encoder spells it
  * (encodeURI, Node's pathToFileURL, a URL that keeps brackets); a separator
- * /, \, JSON's doubled or escaped one, %2F or %5C; a drive C:, c%3A, MSYS's
- * /c/ or WSL's /mnt/c/; case ignored on Windows and macOS only. A file URL's
- * scheme (file:, any slashes, an optional localhost) is part of the match
+ * /, \, JSON's doubled or escaped one, %2F or %5C, up to eight in a run; a
+ * drive C:, c%3A, MSYS's /c/ or WSL's /mnt/c/; case ignored on Windows and
+ * macOS only. A file URL's scheme (file:, up to twelve slashes, an optional
+ * localhost in any case) is part of the match
  * where a delimited path could start, so the URL is written one way:
  * file:///<checkout>. Last, a pattern for a form those do not know (a short
  * and a long name mixed): see anyForm below. Every run is bounded and every
@@ -99,12 +101,27 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   const character = (c) => (/[A-Za-z0-9]/.test(c) ? c : `(?:${escape(c)}|${[...utf8.encode(c)].map(hex).join('')})`);
   const name = (segment) => [...segment].map(character).join('');
   const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
-  const separators = `${separator}{1,4}`;
+  // Up to eight: a separator JSON-escaped three times.
+  const separators = `${separator}{1,8}`;
   const end = '(?![\\w\\u0080-\\uFFFF])';
   // Delimited: at the start of the text or right after a space, a straight
   // quote or backquote, a bracket or brace, < or >, =, :, a comma, ; or |.
   const delimited = '(?<![^\\s"\'`()<>\\[\\]{}=:,;|])';
-  const fileScheme = `${delimited}[Ff][Ii][Ll][Ee]:(?:${separator}{0,6}localhost(?=${separator}))?${separator}{0,6}`;
+  const localhost = '[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]';
+  const fileScheme = `${delimited}[Ff][Ii][Ll][Ee]:(?:${separator}{0,12}${localhost}(?=${separator}))?${separator}{0,12}`;
+  // Up to 256 characters of a path holding no delimiter, nor an encoded drive's %3A.
+  const pathRun = `(?:(?!%3[Aa])[^\\s"'\`()<>\\[\\]{}|,;=:]){0,256}?`;
+  // Glued to an option, as a compiler prints a path: - or -- and a letter
+  // with up to 15 more letters, digits, _ or - (-I/usr/..., -isystem/usr/...,
+  // -Wl,-L/usr/...), or / and up to 15 letters before a drive (/IC:\...,
+  // /FoC:\...), the option itself starting after anything but a path's own
+  // characters.
+  const option = `(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z](?::|%3[Aa]))`;
+  // A POSIX path that climbs to the checkout through . or .. segments
+  // (/home/example/proj/../../tmp/...), delimited or after an option, is matched
+  // from its own start, so nothing of the folders it climbs from is left; it
+  // begins with a separator, or with . as a relative path does.
+  const climb = `(?:(?:${separator}|\\.)${pathRun}${separator})?\\.{1,2}(?=${separator})`;
   const root = (first) => {
     const drive = /^([A-Za-z]):$/.exec(first);
     if (!drive) return name(first);
@@ -116,27 +133,26 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
     const [first, ...rest] = form.replace(/[\\/]+$/, '').split(/[\\/]+/);
     // An absolute POSIX or UNC path begins with its separators.
     const body = rest.map(name).join(separators);
-    sources.add(first === '' ? `${separators}${body}` : `${root(first)}${separators}${body}`);
+    sources.add(first === ''
+      ? `(?:${fileScheme}(?:${climb})?|(?:${delimited}|${option})${climb})?${separators}${body}`
+      : `(?:${fileScheme})?${root(first)}${separators}${body}`);
   }
   const needle = flags.includes('i') ? folder.slice(-6).toLowerCase() : folder.slice(-6);
   const patterns = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map((source) => Object.assign(new RegExp(`(?:${fileScheme})?${source}${end}`, flags), { needle }));
+    .map((source) => Object.assign(new RegExp(`${source}${end}`, flags), { needle }));
   // Last, a path in a form the patterns above do not know, found by the
   // folder's name right after a separator. It starts at a drive, a root or a
   // file URL, delimited or glued to an option as a compiler prints one, and
   // holds no delimiter, nor an encoded drive's %3A, within the 256 characters
   // before the folder (so /Ic%3A%5C... is read as the option /I and the drive
-  // c%3A, not as a path from its first slash). An option is - or -- and a
-  // letter with up to 15 more letters, digits, _ or - (-I/usr/...,
-  // -isystem/usr/..., -Wl,-L/usr/...), or / and up to 15 letters before a
-  // drive (/IC:\..., /FoC:\...), itself starting after anything but a path's
-  // own characters. A drive after an option is followed by a backslash or
-  // written c%3A, so a PATH list's /bin:/c/... is not read as the option /bi
-  // and the drive n:.
-  const option = `(?<=(?<![\\w.~%/\\\\-])--?[A-Za-z][\\w-]{0,15})|(?<=(?<![\\w.~%/\\\\-])/[A-Za-z]{1,15})(?=[A-Za-z](?::|%3[Aa]))`;
+  // c%3A, not as a path from its first slash). A drive after an option is
+  // followed by a backslash or written c%3A, so a PATH list's /bin:/c/... is
+  // not read as the option /bi and the drive n:. An encoded drive may follow
+  // a URL path's separator (/c%3A/...).
+  const encodedDrive = `${separators}[A-Za-z]%3[Aa]`;
   const anyForm = new RegExp(
-    `(?:(?:${fileScheme}|${delimited})(?:[A-Za-z](?::|%3[Aa]))?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa]))?)${separator}(?:(?:(?!%3[Aa])[^\\s"'\`()<>\\[\\]{}|,;=:]){0,256}?${separator})?${name(folder)}${separators}checkout${end}`,
+    `(?:(?:${fileScheme}|${delimited})(?:[A-Za-z](?::|%3[Aa])|${encodedDrive})?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa])|${encodedDrive})?)${separator}(?:${pathRun}${separator})?${name(folder)}${separators}checkout${end}`,
     flags,
   );
   patterns.push(Object.assign(anyForm, { needle }));
