@@ -25,8 +25,10 @@ digest, so a branch's next review after the update is a new lineage.
   to 15 more letters, digits, `_` or `-` (`-I/usr/…`, `-isystem/usr/…`, `-Wl,-L/usr/…`), or
   after `/` and up to 15 letters before a drive (`/IC:\…`, `/FoC:\…`), the option itself
   starting outside a path or a word; in the random folder's pattern a drive after an option
-  is followed by a backslash, as a Windows tool prints it, so a `PATH` list's `/bin:/c/…` or
-  a linker's `/OUT:/c/…` is read as a delimited path, not as an option and a drive. A match
+  is followed by a backslash or written `c%3A`, so a `PATH` list's `/bin:/c/…` or a linker's
+  `/OUT:/c/…` is read as a delimited path, not as an option and a drive, and a forward-slash
+  drive after an option in a form only that pattern knows (MinGW's `-IC:/…` with a short name)
+  keeps its letter, the rest of the path named `<checkout>`. A match
   is a whole path and a whole folder name (not part of a longer path, nor of `checkout2`,
   `checkout~1` or `checkout.old`; a separator after it ends it, plain or escaped as `%2F` or
   `%5C`), case-insensitively on Windows and macOS only. A file URL's scheme, starting where a

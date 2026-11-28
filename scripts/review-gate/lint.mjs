@@ -123,16 +123,16 @@ export function checkoutPathPatterns(checkout, { platform = process.platform, re
   // name is in every form, unencoded, right after a separator. The path
   // starts at a drive, a root or a file URL, delimited or glued to an option
   // as above, and holds no delimiter within the 256 characters before the
-  // folder. A drive after an option is a Windows tool's, followed by a
-  // backslash (/IC:\...), so a PATH list's /bin:/c/... is not read as the
-  // option /bi and the drive n:. It runs only on text that holds the folder's
+  // folder. A drive after an option is followed by a backslash (/IC:\...) or
+  // written c%3A, so a PATH list's /bin:/c/... is not read as the option /bi
+  // and the drive n:. It runs only on text that holds the folder's
   // name, so a long message costs a bounded scan a start.
   const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
   const parent = segments.length >= 2 ? segments[segments.length - 2] : '';
   if (/^rove-review-[A-Za-z0-9]{6}$/.test(parent) && segments[segments.length - 1] === 'checkout') {
     const separator = '(?:[\\\\/]|%2[Ff]|%5[Cc])';
     const anyForm = new RegExp(
-      `(?:(?:${scheme}|${delimited})(?:[A-Za-z](?::|%3[Aa]))?|(?:${option})(?:[A-Za-z]:(?=\\\\))?)${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
+      `(?:(?:${scheme}|${delimited})(?:[A-Za-z](?::|%3[Aa]))?|(?:${option})(?:[A-Za-z](?::(?=\\\\)|%3[Aa]))?)${separator}(?:[^\\s"'\`()<>\\[\\]{}|,;=:]{0,256}?${separator})?${escape(parent)}${separator}+checkout${end}`,
       flags,
     );
     anyForm.needle = flags.includes('i') ? parent.toLowerCase() : parent;

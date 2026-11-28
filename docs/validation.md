@@ -21,7 +21,8 @@ leaves a repository file named `<checkout>/…` as it is; writes a file URL only
 matched one (not after `profile:`, `Makefile:`, `/srv/file:`, `config.file:` or
 `C:\tools\file:`, nor in a literal `file://<checkout>`) and with JSON's escaped slashes; takes a
 path glued to an option (`-I`, `-isystem`, `-Wl,-L`, `[-I`, `x:-I`, `--sysroot`, and before a
-drive `/I`, `/Fo` and `[-isystem`, in the exact form and an unresolved short name) the same way
+drive `/I`, `/Fo` and `[-isystem`, in the exact form and an unresolved short name, and a URL's
+`c%3A` drive after `-I`) the same way
 in two rounds' checkouts, but not after a one-letter folder nor an option inside a word or a
 path, nor a `PATH` list's `/bin:` or a linker's `/OUT:` and `/LIBPATH:` as an option and a
 drive, and 60,000 spaced options or 250,000 dense ones before the folder's name in bounded

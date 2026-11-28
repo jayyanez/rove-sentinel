@@ -552,7 +552,11 @@ describe('where a checkout path starts and ends (1.21.3)', () => {
         expect(run(patterns, `/Fo${path}\\x.obj`).title).toBe('/Fo<checkout>\\x.obj');
         expect(run(patterns, `[-isystem${path}\\inc]`).title).toBe('[-isystem<checkout>\\inc]');
       }
+      // A URL's encoded drive after an option.
+      const encoded = checkout.replace('AppData', 'APPDAT~1').replace(/\\/g, '%5C').replace('C:', 'c%3A');
+      expect(run(patterns, `-I${encoded}%5Cinc`).title).toBe('-I<checkout>%5Cinc');
     }
+    expect(run(sentinelCheckout('linux'), '-IC%3A/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/inc').title).toBe('-I<checkout>/inc');
     // Not a one-letter folder before a POSIX path, nor an option inside a word or a path.
     const plain = checkoutPathPatterns('/tmp/x/checkout', { platform: 'linux', resolve: () => '/tmp/x/checkout' });
     for (const kept of [' /b/tmp/x/checkout/a', 'x-I/tmp/x/checkout/a', '/a/-b/tmp/x/checkout/a', 'see the-docs/tmp/x/checkout/a']) {
