@@ -49,7 +49,9 @@ carries a digest of the author's folder, and reports, attestations and logs
 name accounts by label only. A GitHub comment names no account, and an ERROR
 comment publishes no error text (1.21.1); a deterministic lane that did not
 finish is named in the comment's summary by its status, never by its note (1.21.2); a
-finding's own text is published as written. A credential variable that
+finding's own text is published as written, a lane finding's with the review folder named
+`rove-review-XXXXXX` (1.21.3), so a local path a tool prints in a message, the review
+checkout's among them, is published. A credential variable that
 overrides the folder (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`,
 `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`) refuses a review that would use that
 provider's accounts, so a label never names the wrong account. `install`

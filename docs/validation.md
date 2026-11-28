@@ -1,5 +1,24 @@
 # Standalone validation record
 
+## 1.21.3 a lane finding keeps its identity when it quotes the review checkout — 2026-11-28
+
+Deterministic tests, each failing without its fix. `lint.test.ts` builds a matcher only for
+Sentinel's own checkout (none for another folder, a three-character random name or a top-level
+folder); names the review folder `rove-review-XXXXXX` in a lane finding's title, reason,
+scenario, proposed test and file, leaving every other field and the rest of the text as
+printed, and leaving text without the folder, another review's folder, the six characters alone
+and a near name as printed; reads the folder in a file URL, with JSON's doubled backslashes, in
+upper and lower case and percent-encoded (escapes in either case) on Windows and macOS, and
+keeps case on Linux while reading an escape's digits in either case; gives four forms the same
+title with two rounds' folders and none of the six characters; and scans four texts of about a
+megabyte in bounded time. `gate.test.ts` names the folder `rove-review-XXXXXX` in a real
+`runGate` round's report and comment, with the lanes' result returned directly rather than as a
+promise, and keeps a finding's key the same with two rounds' checkouts.
+`settleDeferrals.test.ts` keeps a lane finding quoting each round's checkout the same finding:
+persisting in the next round, and a deferral of it applied by a settlement whose lanes run in
+another checkout (it fails without either call site's wrapper). 1,182 tests passed in 42 files
+on Windows on the development host, and the package smoke passed (`rove-sentinel@1.21.3`).
+
 ## 1.21.2 three watcher fixes — 2026-11-27
 
 `process.test.ts`'s output-limit test gives its child up to 30 seconds of its own, so it no

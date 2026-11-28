@@ -56,6 +56,62 @@ export function deterministicFinding({ source, index, rule, title, file, line, d
   };
 }
 
+/**
+ * The review folder's matcher (1.21.3): one, for Sentinel's own checkout
+ * (<temporary folder>/rove-review-<six random characters>/checkout, as
+ * createDetachedWorktree makes it), or none for any other. It names the
+ * folder rove-review-XXXXXX wherever its name appears in a text, each of its
+ * characters as printed or percent-encoded (its escape's digits in either
+ * case), its letters in either case on Windows and macOS, so a finding that
+ * quotes this round's checkout reads the same in every round. Everything
+ * else, the rest of the checkout's path with it, stays as printed. The scan
+ * is one pass of a fixed pattern, run only on text holding a % or the
+ * folder's random characters.
+ */
+export function checkoutPathPatterns(checkout, { platform = process.platform } = {}) {
+  if (typeof checkout !== 'string') return [];
+  const segments = checkout.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const folder = segments.length >= 2 ? segments[segments.length - 2] : '';
+  if (segments[segments.length - 1] !== 'checkout' || !/^rove-review-[A-Za-z0-9]{6}$/.test(folder)) return [];
+  const ignoreCase = platform === 'win32' || platform === 'darwin';
+  const hexDigit = (digit) => (/[A-F]/.test(digit) ? `[${digit}${digit.toLowerCase()}]` : digit);
+  const escaped = (c) => `%${[...c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')].map(hexDigit).join('')}`;
+  const character = (c) => {
+    const spellings = ignoreCase && /[A-Za-z]/.test(c) ? [c.toLowerCase(), c.toUpperCase()] : [c];
+    return `(?:${spellings.map((spelling) => `${spelling}|${escaped(spelling)}`).join('|')})`;
+  };
+  const pattern = new RegExp([...folder].map(character).join(''), 'g');
+  const random = ignoreCase ? folder.slice(-6).toLowerCase() : folder.slice(-6);
+  const clean = (text) => {
+    if (!text.includes('%') && !(ignoreCase ? text.toLowerCase() : text).includes(random)) return text;
+    return text.replace(pattern, 'rove-review-XXXXXX');
+  };
+  return [{ clean }];
+}
+
+/**
+ * A lane result whose findings name the review folder rove-review-XXXXXX in
+ * their title, reason, scenario, proposed test and file (1.21.3). A tool's
+ * message can quote the review checkout, a new folder every round: with its
+ * random characters in it, the same finding had a new identity every round,
+ * so a repair round counted it as new and a deferral did not follow it. Pure.
+ */
+export function withCheckoutPaths(result, matchers) {
+  if (!result || !Array.isArray(result.findings) || !matchers.length) return result;
+  const clean = (value) => (typeof value === 'string' ? matchers.reduce((text, matcher) => matcher.clean(text), value) : value);
+  return {
+    ...result,
+    findings: result.findings.map((finding) => ({
+      ...finding,
+      title: clean(finding.title),
+      reason: clean(finding.reason),
+      scenario: clean(finding.scenario),
+      proposed_test: clean(finding.proposed_test),
+      file: clean(finding.file),
+    })),
+  };
+}
+
 async function readBounded(target, maxBytes) {
   const handle = await open(target, 'r');
   try {

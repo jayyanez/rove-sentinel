@@ -163,6 +163,56 @@ describe('what a pull request comment says about the lanes (1.21.2)', () => {
   });
 });
 
+describe('a lane finding that quotes the review checkout (1.21.3)', () => {
+  it('names the review folder rove-review-XXXXXX in the report and the comment', async () => {
+    const repository = await makeRepository();
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-checkout-token-'));
+    temporaryDirectories.push(stateRoot);
+    const reviewer = vi.fn(async ({ provider, roleIndex }) => ({ provider, roleIndex, summary: 'Reviewed', candidates: [] }));
+    let seenCheckout = '';
+    const result = await runGate({
+      repoRoot: repository.root, stateRoot, base: repository.base, head: repository.head, policy: repository.policy,
+      author: 'human', risk: 'high', availableProviders: ['claude'], reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      // A type checker names the review checkout in its message and its file; the
+      // lanes' result returned directly, not as a promise, is taken as before.
+      deterministicLanes: ({ checkout }: { checkout: string }) => {
+        seenCheckout = checkout;
+        return {
+          lanes: [{ lane: 'tsc', status: 'ok', note: '1 hit(s) in 1 file(s); 1 on added lines', findings: [] }],
+          findings: [{
+            candidate_id: 'deterministic-0', source: 'tsc', adjudicatedDisposition: 'deterministic', disposition: 'verified',
+            priority: 'P2', file: path.join(checkout, 'src', 'lib', 'example.ts'), line: 1,
+            title: `tsc: Type 'import("${checkout.split(path.sep).join('/')}/src/lib/example").A' is not assignable`,
+            reason: 'r', scenario: 's', proposed_test: 't',
+          }],
+        };
+      },
+    });
+    expect(seenCheckout).not.toBe('');
+    const leaf = path.basename(path.dirname(seenCheckout));
+    const named = path.join(path.dirname(path.dirname(seenCheckout)), 'rove-review-XXXXXX', 'checkout');
+    const finding = result.findings.find((entry: { source?: string }) => entry.source === 'tsc');
+    expect(finding).toMatchObject({
+      file: path.join(named, 'src', 'lib', 'example.ts'),
+      title: `tsc: Type 'import("${named.split(path.sep).join('/')}/src/lib/example").A' is not assignable`,
+    });
+    expect(JSON.stringify(result.findings)).not.toContain(leaf);
+    expect(renderGateComment(result)).not.toContain(githubText(leaf, 200));
+  });
+
+  it('gives a finding the same identity whichever round\'s checkout it quoted', async () => {
+    const { findingKey } = await import('../convergence.mjs');
+    const { checkoutPathPatterns, withCheckoutPaths } = await import('../lint.mjs');
+    const keyFor = (checkout: string) => {
+      const [finding] = withCheckoutPaths({ findings: [{ file: 'src/a.ts', title: `tsc: cannot read ${checkout}/src/a.ts` }] },
+        checkoutPathPatterns(checkout, { platform: 'linux' })).findings;
+      return findingKey(finding);
+    };
+    expect(keyFor('/tmp/rove-review-AAAAAA/checkout')).toBe(keyFor('/tmp/rove-review-BBBBBB/checkout'));
+  });
+});
+
 describe('recall evidence in a completed review (1.13.0)', () => {
   it('keeps held-back candidates in the report and gives every reviewer the stated intent and the reference map', async () => {
     const repository = await makeRepository();

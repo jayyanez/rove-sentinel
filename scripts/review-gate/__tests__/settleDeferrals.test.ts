@@ -193,6 +193,32 @@ describe('a rerun of an unchanged head after a deferral', () => {
     expect(third.convergence.repairRoundsUsed).toBe(second.convergence.repairRoundsUsed + 1);
   });
 
+  it('keeps a lane finding that quotes its round\'s checkout the same finding in the next round and a settlement', async () => {
+    const repository = await makeRepository();
+    const branch = 'claude/checkout-identity';
+    const named = { value: [] as Named[] };
+    const { deterministicLanes, review, defer } = harness(repository, branch, named);
+    // A type checker quotes the review checkout, which is a new folder every round (1.21.3).
+    deterministicLanes.mockImplementation(async ({ checkout }: { checkout: string }) => ({
+      lanes: [{ lane: 'tsc', status: 'ok', note: '1 hit(s) in 1 file(s); 1 on added lines', findings: [] }],
+      findings: [{
+        candidate_id: 'deterministic-0', source: 'tsc', adjudicatedDisposition: 'deterministic', disposition: 'verified',
+        priority: 'P2', file: 'src/lib/example.ts', line: 1,
+        title: `tsc: cannot resolve ${path.join(checkout, 'src', 'lib', 'other.ts')}`,
+        reason: 'r', scenario: 's', proposed_test: 't',
+      }],
+    }));
+    const first = await review(repository.head);
+    expect(first.status).toBe('fail');
+    const second = await review(await commit(repository.root, 43));
+    // The same hit, in this round's checkout: the finding persists, it is not a new one.
+    expect(second.findings).toContainEqual(expect.objectContaining({ source: 'tsc', blockingReason: 'persisting' }));
+    // Deferred, the unchanged head settles: its lanes run in yet another checkout, and the deferral still applies.
+    await defer(second.identity.headSha, second.reportId);
+    const settled = await review(second.identity.headSha, { availableProviders: [] });
+    expect(settled).toMatchObject({ status: 'pass', settledFrom: { reportId: second.reportId } });
+  });
+
   it('gives an unchanged head the same verdict without a review, and reviews it afresh under --force or a new intent', async () => {
     const repository = await makeRepository();
     const branch = 'claude/settle-force';

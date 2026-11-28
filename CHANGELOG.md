@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.21.3 — A lane finding keeps its identity when it quotes the review checkout
+
+Nothing needs doing to receive it: it arrives as an ordinary automatic update. As in every
+release that increments the engine version, upgrading refreshes the installed policy snapshot
+digest, so a branch's next review after the update is a new lineage.
+
+- **A lane finding keeps its identity when it quotes the review checkout.** A deterministic
+  lane's finding is its tool's message, and a tool can quote the review checkout, which
+  Sentinel makes a new folder every round: `rove-review-` and six random characters, under the
+  temporary folder. A finding's identity is its file and its title, so the same finding had a
+  new identity every round: a repair round counted it as new rather than persisting, and a
+  deferral did not follow it. The review folder's name is now written `rove-review-XXXXXX` in a
+  lane finding's title, reason, scenario, proposed test and file, wherever it appears, each of
+  its characters as printed or percent-encoded, its letters in either case on Windows and
+  macOS, so the finding is the same in every round that runs under the same temporary folder.
+  The rest of the text is published as the tool printed it, the checkout's path with it, as
+  before: replacing that path in every spelling a tool can print it was tried for this release
+  and left out, since a free text does not say where a path starts.
+
 ## 1.21.2 — Three watcher fixes: a racing test, an unwritable events folder, a lane's note in a comment
 
 Three fixes found after 1.21.1. Nothing needs doing to receive them: they arrive as an ordinary

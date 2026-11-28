@@ -26,7 +26,7 @@ import {
   runGit,
 } from './git.mjs';
 import { buildPrStructuralDigest, buildReferenceMapData } from './refmap.mjs';
-import { runDeterministicLanes } from './lint.mjs';
+import { checkoutPathPatterns, runDeterministicLanes, withCheckoutPaths } from './lint.mjs';
 import {
   canonicalChangedPath,
   describePriorBlocker,
@@ -1278,6 +1278,8 @@ async function settleFromReport(settle) {
   let operationError;
   let completedResult;
   try {
+    // A lane finding names the review folder rove-review-XXXXXX, the same every round (1.21.3).
+    const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesSettled = await clock.time('deterministic-lanes', () => deterministicLanes({
       config: reviewPolicy.config,
       checkout: worktree.checkout,
@@ -1286,7 +1288,8 @@ async function settleFromReport(settle) {
       patch,
       baseSha,
       stateRoot: context.stateRoot,
-    })).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }));
+    })).then((value) => withCheckoutPaths(value, checkoutPatterns))
+      .then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }));
     if (lanesSettled.status === 'rejected') {
       const laneCode = processTreeCleanupFailureCode(lanesSettled.reason) || null;
       throw await buildFailClosedError({
@@ -2250,9 +2253,11 @@ async function runGateWithLease({
       const startedAt = Date.parse(settledLanes.startedAt);
       clock.record('deterministic-lanes', Number.isFinite(startedAt) ? startedAt : Date.now(), settledLanes.ms ?? 0);
     }
+    // A lane finding names the review folder rove-review-XXXXXX, the same every round (1.21.3).
+    const checkoutPatterns = checkoutPathPatterns(worktree.checkout);
     const lanesPromise = (settledLanes
       ? Promise.resolve(settledLanes.value)
-      : clock.time('deterministic-lanes', () => deterministicLanes({
+      : clock.time('deterministic-lanes', async () => withCheckoutPaths(await deterministicLanes({
         config: reviewPolicy.config,
         checkout: worktree.checkout,
         repoRoot: context.repoRoot,
@@ -2260,7 +2265,7 @@ async function runGateWithLease({
         patch,
         baseSha,
         stateRoot: context.stateRoot,
-      }))).then(
+      }), checkoutPatterns))).then(
       (value) => ({ status: 'fulfilled', value }),
       (reason) => ({ status: 'rejected', reason }),
     );

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  checkoutPathPatterns,
   markdownlintModuleUrl,
   deterministicFinding,
   clippyCratesFor,
@@ -12,6 +13,7 @@ import {
   runClippyLane,
   runDeterministicLanes,
   runMarkdownlintLane,
+  withCheckoutPaths,
 } from '../lint.mjs';
 import { addedLinesByFile } from '../shards.mjs';
 
@@ -380,5 +382,71 @@ describe('deterministic lanes', () => {
     expect(deterministicFinding({ source: 's', index: 0, rule: 'R', title: 't', file: 'a\\b.md', line: 0, detail: '' })).toMatchObject({
       file: 'a/b.md', line: null, priority: 'P3',
     });
+  });
+});
+
+describe('the review folder in a lane finding (1.21.3)', () => {
+  // Sentinel's own checkout: <temporary folder>/rove-review-<six random characters>/checkout.
+  const win = String.raw`C:\Users\example\AppData\Local\Temp\2\rove-review-Ab12Cd\checkout`;
+  const linux = '/tmp/rove-review-Ab12Cd/checkout';
+  const matcher = (checkout: string, platform: string) => checkoutPathPatterns(checkout, { platform });
+  const clean = (matchers: unknown[], text: string) => withCheckoutPaths({ findings: [{ title: text }] }, matchers as never).findings[0].title;
+
+  it('builds a matcher only for Sentinel\'s own checkout', () => {
+    for (const other of ['/tmp/x/checkout', '/tmp/rove-review-AbC/checkout', '/tmp/rove-review-Ab12Cd/other', '/checkout', '']) {
+      expect(checkoutPathPatterns(other, { platform: 'linux' })).toEqual([]);
+    }
+    expect(matcher(linux, 'linux')).toHaveLength(1);
+  });
+
+  it('names the folder rove-review-XXXXXX in every field, and leaves the rest as printed', () => {
+    const x = (text: string) => text.replace('Ab12Cd', 'XXXXXX');
+    const [finding] = withCheckoutPaths({ lanes: [], findings: [{
+      title: `${win}\\a.ts`, reason: `${win}\\b.ts`, scenario: `${win}\\c.ts`, proposed_test: `${win}\\d.ts`, file: `${win}\\src\\e.ts`, line: 3,
+    }] }, matcher(win, 'win32')).findings;
+    expect(finding).toEqual({ title: x(`${win}\\a.ts`), reason: x(`${win}\\b.ts`), scenario: x(`${win}\\c.ts`), proposed_test: x(`${win}\\d.ts`), file: x(`${win}\\src\\e.ts`), line: 3 });
+    // Text without the folder, another review's folder and the six characters alone stay.
+    for (const kept of ['src/a.ts', '/tmp/rove-review-Zz99Yy/checkout/a', 'Ab12Cd', 'rove-review-Ab12C', 'rove-review-Ab12Cx']) {
+      expect(clean(matcher(linux, 'linux'), kept)).toBe(kept);
+    }
+    expect(withCheckoutPaths({ findings: [{ title: 't', file: undefined }] }, matcher(linux, 'linux')).findings[0]).toMatchObject({ title: 't' });
+    expect(withCheckoutPaths({ lanes: [] }, matcher(linux, 'linux'))).toEqual({ lanes: [] });
+  });
+
+  it('reads the folder as printed or percent-encoded, in either case where the system ignores it', () => {
+    for (const printed of [
+      'file:///C:/Users/example/AppData/Local/Temp/2/rove-review-Ab12Cd/checkout/a.ts',
+      'C:\\\\Users\\\\example\\\\AppData\\\\rove-review-Ab12Cd\\\\checkout',
+      'ROVE-REVIEW-AB12CD', 'rove-review-ab12cd', 'rove%2Dreview%2D%41b12Cd', 'rove%2dreview%2d%61%62%31%32%63%64',
+    ]) {
+      expect(clean(matcher(win, 'win32'), printed)).toMatch(/rove-review-XXXXXX/);
+      expect(clean(matcher(win, 'win32'), printed)).not.toMatch(/ab12cd/i);
+    }
+    expect(clean(matcher(linux, 'darwin'), '/TMP/ROVE-REVIEW-AB12CD/checkout')).toBe('/TMP/rove-review-XXXXXX/checkout');
+    // Linux keeps case, but reads an escape's digits in either case.
+    expect(clean(matcher(linux, 'linux'), '/tmp/rove-review-ab12cd/checkout')).toBe('/tmp/rove-review-ab12cd/checkout');
+    expect(clean(matcher(linux, 'linux'), '/tmp/rove-review-%41b12Cd/checkout')).toBe('/tmp/rove-review-XXXXXX/checkout');
+    expect(clean(matcher(linux, 'linux'), '/tmp/rove%2dreview-Ab12Cd/checkout')).toBe('/tmp/rove-review-XXXXXX/checkout');
+  });
+
+  it('gives a finding the same title whichever round\'s folder it quoted', () => {
+    const other = (text: string) => text.replace(/ab12cd/gi, 'Zz99Yy');
+    for (const [checkout, platform, sample] of [
+      [win, 'win32', `error at ${win}\\src\\a.ts:3`],
+      [win, 'win32', `at file:///${win.replace(/\\/g, '/')}/a.js`],
+      [win, 'win32', `-I${win.toUpperCase()}\\inc`],
+      [linux, 'linux', `"path": "${linux}/a", "to": "${linux}/b"`],
+    ]) {
+      expect(clean(matcher(other(checkout), platform), other(sample))).toBe(clean(matcher(checkout, platform), sample));
+      expect(clean(matcher(checkout, platform), sample)).not.toMatch(/Ab12Cd/i);
+    }
+  });
+
+  it('scans a long message in one pass', () => {
+    const started = Date.now();
+    for (const text of ['x'.repeat(1_000_000), '%'.repeat(1_000_000), 'rove-review-'.repeat(80_000), `${'rove-review-Ab12C'.repeat(60_000)}d`]) {
+      clean(matcher(win, 'win32'), text);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });
