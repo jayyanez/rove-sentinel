@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.22.0 — Antigravity CLI provider and availability-aware default routing
+
+Adds first-class support for Google's official Antigravity CLI (`agy` 1.5.22+) as a review
+provider alongside Claude Code and Codex, defaulting to **Gemini 4 Neon (`gemini-4-neon`) at
+`high` effort** (ceiling `xhigh`) and routing reviews automatically based on which providers
+are installed and authenticated on the machine.
+
+As in every release that increments the engine version, upgrading refreshes the installed policy
+snapshot digest, so a branch's next review after the update is a new lineage.
+
+- **Official headless Antigravity CLI adapter (`agy`).** Invokes the user's unmodified native
+  `agy` binary (`agy.exe` on Windows) in headless `stream-json` mode with `--json-schema`,
+  `--sandbox`, `--disable-slash-commands`, and `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Passes a
+  per-session read-only `--settings` file that denies file writes, shell commands, web access,
+  and MCP tools, disables API-key provider routing and credit overages, and grants read access
+  to the detached review checkout through `permissions.allow` rather than `--add-dir` so
+  untrusted repository hooks, MCP servers, rules, or skills are never loaded. Scrubs inherited
+  `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH` alongside
+  Anthropic and OpenAI API keys across reviewer processes, daemons, and watcher wrappers.
+- **Google-account authentication and version checks.** Probes `agy --version` (enforcing
+  `1.5.22+` when Antigravity is selected) and `agy usage --json` (accepting only signed-in
+  Google accounts and rejecting signed-out or API-key-only sessions). Recognizes Antigravity
+  quota exhaustion messages (including `resets in <duration>`) for `auto` holds and fallback.
+- **Availability-aware default routing.** Under `providers: "auto"`, Sentinel chooses default
+  reviewers from the CLIs that are actually installed and authenticated:
+  - **Claude-authored (`claude/` or `--author claude`)**: leads with **Antigravity
+    (`gemini-4-neon`, `high`)** when `agy` is installed and authenticated, falling back to
+    **Codex (`gpt-6.2-sol`, `high`)** when `agy` is unavailable or when `models.codex` is
+    explicitly configured without `models.antigravity`, or single-provider Claude if neither is
+    available.
+  - **Antigravity-authored (`antigravity/`, `agy/`, `gemini/`, or `--author antigravity`)** and
+    **Codex-authored (`codex/` or `--author codex`)**: lead with **Claude** when available,
+    falling back to the remaining opposing provider if Claude is unavailable, or single-provider
+    review if only one CLI is usable.
+  - **Human-authored**: pairs **Claude** and **Antigravity** by default (switching the second
+    provider to **Codex** when `agy` is unavailable or `models.codex` is explicitly configured
+    without `models.antigravity`), or pairs **Codex** and **Antigravity** when Claude is
+    unavailable.
+  - Adds `providers: "antigravity"`, generalizes `providers: "both"` to require at least two
+    authenticated providers, adds `GEMINI.md` and `GEMINI_API_KEY`/`GOOGLE_API_KEY`/
+    `AGY_ADC_AUTH` to high-risk rules, and wires `antigravity` into `doctor --test-models` and
+    `limits`.
+
 ## 1.21.3 — A lane finding keeps its identity when it quotes the review checkout
 
 Nothing needs doing to receive it: it arrives as an ordinary automatic update. As in every

@@ -1,4 +1,4 @@
-export const HELP = `Rove Sentinel — committed code review with Claude Code and Codex
+export const HELP = `Rove Sentinel — committed code review with Claude Code, Antigravity, and Codex
 
 Start here:
   rove-sentinel doctor                 Check tools and authentication
@@ -17,7 +17,7 @@ Start here:
 
 Review:
   gate [--base REF] [--head REF] [--branch NAME]
-       [--author auto|claude|codex|grok|human] [--risk low|medium|high]
+       [--author auto|claude|antigravity|codex|grok|human] [--risk low|medium|high]
        [--intent TEXT] [--native-evidence TEXT] [--force] [--dry-run] [--json]
        [--detach [--log PATH]] [--state-root PATH] [--accounts FILE]
   defer --report ID --finding ID[,ID...]|all --reason TEXT

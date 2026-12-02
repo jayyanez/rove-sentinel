@@ -1,6 +1,14 @@
 import { PROVIDER_PROFILE } from './constants.mjs';
 
-export const PROVIDERS = Object.freeze(['claude', 'codex']);
+export const PROVIDERS = Object.freeze(['claude', 'antigravity', 'codex']);
+export const PROVIDER_COMMANDS = Object.freeze({
+  claude: 'claude',
+  antigravity: 'agy',
+  codex: 'codex',
+});
+export function providerCommand(provider) {
+  return PROVIDER_COMMANDS[provider] ?? provider;
+}
 export const EFFORTS = Object.freeze(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 // Roles a project may give its own model or effort (1.13.0), by the key used
 // in configuration and the profile name used in code.
@@ -19,6 +27,18 @@ export const CODEX_MODEL_CLIENTS = Object.freeze({
   'gpt-6.1-sol': Object.freeze([0, 159, 0]),
   'gpt-6.2-sol': Object.freeze([0, 170, 0]),
 });
+// First Antigravity CLI version verified with `agy usage --json`, headless
+// stream-json stdin, session `--settings`, `--json-schema`, and Gemini 4 Neon.
+export const ANTIGRAVITY_MIN_CLIENT = Object.freeze([1, 5, 22]);
+
+/**
+ * Whether installed configuration explicitly prefers Codex over Antigravity as
+ * the non-Claude peer: true only when the project configured `models.codex`
+ * without configuring `models.antigravity`.
+ */
+export function prefersCodexPeer(config = {}) {
+  return Boolean(config?.models?.codex) && !config?.models?.antigravity;
+}
 
 /**
  * One provider's settings resolved against `defaults`: the omitted fields
@@ -35,14 +55,18 @@ function resolveSettings(provider, settings, defaults, label) {
     throw new Error(`${label} model must be a CLI model identifier of at most 160 characters.`);
   }
   const legacyClaude = provider === 'claude' && /^claude-(?:opus|sonnet)-4-6(?:-|$)/.test(model);
+  const neonAntigravity = provider === 'antigravity' && /^gemini-4-neon(?:-|$)/.test(model);
   // A role inherits its provider's ceiling, whatever model it names.
   const defaultCeiling = legacyClaude ? 'high' : defaults.maxEffort;
   const maxEffort = settings.maxEffort ?? (EFFORTS.indexOf(effort) > EFFORTS.indexOf(defaultCeiling) ? effort : defaultCeiling);
-  const supported = provider === 'claude' || Object.hasOwn(CODEX_MODEL_CLIENTS, model)
+  const supported = provider === 'claude' || provider === 'antigravity' || Object.hasOwn(CODEX_MODEL_CLIENTS, model)
     ? EFFORTS.slice(2) : EFFORTS;
   if (!supported.includes(effort) || !supported.includes(maxEffort)) throw new Error(`Invalid ${label} effort or maxEffort for ${model}.`);
   if (legacyClaude && [effort, maxEffort].includes('xhigh')) {
     throw new Error(`${model} does not support xhigh; select high or max explicitly.`);
+  }
+  if (neonAntigravity && [effort, maxEffort].includes('max')) {
+    throw new Error(`${model} does not support max; select low, medium, high, or xhigh explicitly.`);
   }
   if (EFFORTS.indexOf(maxEffort) < EFFORTS.indexOf(effort)) throw new Error(`${label} maxEffort cannot be below effort.`);
   return { model, effort, maxEffort };
@@ -113,12 +137,23 @@ export function providerProfiles(provider, config = {}) {
 export function selectProviders(mode = 'auto', available = PROVIDERS) {
   if (!['auto', 'both', ...PROVIDERS].includes(mode)) throw new Error(`Invalid provider requirement: ${mode}`);
   if (!Array.isArray(available) || available.some((provider) => !PROVIDERS.includes(provider))) throw new Error('Invalid available provider set.');
-  const selected = mode === 'auto' ? PROVIDERS.filter((provider) => available.includes(provider))
-    : mode === 'both' ? [...PROVIDERS] : [mode];
-  if (!selected.length || selected.some((provider) => !available.includes(provider))) {
-    throw new Error(`Provider requirement ${mode} cannot be satisfied; install and authenticate ${mode === 'auto' ? 'at least one native Claude Code or Codex CLI' : mode}.`);
+  const present = PROVIDERS.filter((provider) => available.includes(provider));
+  if (mode === 'auto') {
+    if (!present.length) {
+      throw new Error('Provider requirement auto cannot be satisfied; install and authenticate at least one native Claude Code, Antigravity, or Codex CLI.');
+    }
+    return present;
   }
-  return selected;
+  if (mode === 'both') {
+    if (present.length < 2) {
+      throw new Error('Provider requirement both cannot be satisfied; install and authenticate at least two native Claude Code, Antigravity, or Codex CLIs.');
+    }
+    return present;
+  }
+  if (!available.includes(mode)) {
+    throw new Error(`Provider requirement ${mode} cannot be satisfied; install and authenticate ${mode}.`);
+  }
+  return [mode];
 }
 
 export function validateModelClients(config, subscriptions) {
@@ -126,6 +161,7 @@ export function validateModelClients(config, subscriptions) {
     // Every model a role of this provider can use needs a client that knows it.
     for (const profile of providerProfiles(provider, config)) {
       const minimum = provider === 'codex' && Object.hasOwn(CODEX_MODEL_CLIENTS, profile.model) ? CODEX_MODEL_CLIENTS[profile.model]
+        : provider === 'antigravity' ? ANTIGRAVITY_MIN_CLIENT
         : provider === 'claude' && profile.model === 'claude-opus-5-5' ? [2, 1, 280]
         : provider === 'claude' && profile.model === 'claude-sonnet-5-5' ? [2, 1, 284] : null;
       const match = subscriptions.availability[provider]?.version?.match(/\b(\d+)\.(\d+)\.(\d+)\b/);

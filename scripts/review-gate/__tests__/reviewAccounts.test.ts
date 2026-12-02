@@ -536,6 +536,7 @@ describe('gate review of the review accounts (ce97208)', () => {
     const cleanup = Object.assign(new Error('unverified process tree'), { code: 'PROCESS_TREE_CLEANUP_FAILED' });
     const settled: string[] = [];
     const run = vi.fn(async (command: string, args: string[], options: { env: Record<string, string> }) => {
+      if (command === 'agy') throw new Error('ENOENT');
       if (args[0] === '--version') return { code: 0, stdout: '1.0', stderr: '' };
       if (command === 'claude' && options.env.CLAUDE_CONFIG_DIR === folder('claude-personal')) throw cleanup;
       await new Promise((resolve) => setTimeout(resolve, 50));

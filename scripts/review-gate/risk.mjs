@@ -1,5 +1,6 @@
 import { isUnderPaths } from './config.mjs';
 import { LIMITS } from './constants.mjs';
+import { PROVIDERS } from './modelSettings.mjs';
 
 // Prose markup only (1.13.0). Plain `.txt` names build and dependency inputs
 // (CMakeLists.txt, requirements.txt) and MDX carries executable JSX, so
@@ -9,7 +10,7 @@ const TEST_FILE = /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:test|spec)\.[^.]+$/
 
 const HIGH_RISK_PATHS = [
   // What instructs an agent, in any repository.
-  /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/,
+  /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/,
   /^\.(?:agents|claude|grok)\/skills\//,
   // Sentinel's own files: its hook and configuration in any repository, and its
   // engine and policy templates where they live. A project adds its own paths
@@ -32,7 +33,7 @@ const HIGH_RISK_PATHS = [
 
 const HIGH_RISK_TOKENS = [
   /\b(?:credential|secret|certificate|sandbox|bypass|spawn_blocking)\b/i,
-  /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|keyring)\b/,
+  /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|AGY_ADC_AUTH|keyring)\b/,
 ];
 
 const RISK_RANK = { skip: 0, low: 1, medium: 2, high: 3 };
@@ -147,28 +148,52 @@ function sameFamilyPlan(provider, risk) {
   };
 }
 
+function pickFirst(order, available) {
+  return order.find((provider) => available.includes(provider)) ?? available[0];
+}
+
 export function reviewPlan(risk, author, options = {}) {
-  if (!['claude', 'codex', 'grok', 'human'].includes(author)) {
-    throw new Error(`Unknown author family: ${author}. Expected claude, codex, grok, or human.`);
+  if (!['claude', 'antigravity', 'codex', 'grok', 'human'].includes(author)) {
+    throw new Error(`Unknown author family: ${author}. Expected claude, antigravity, codex, grok, or human.`);
   }
   if (risk === 'skip') return decoratePlan({ reviewers: [], coordinator: null }, risk, options);
+  let available = PROVIDERS;
   if (options.providers) {
     if (!Array.isArray(options.providers) || !options.providers.length ||
-        options.providers.some((provider) => !['claude', 'codex'].includes(provider))) throw new Error('Invalid review provider set.');
-    if (new Set(options.providers).size === 1) {
-      return decoratePlan(sameFamilyPlan(options.providers[0], risk), risk, options);
+        options.providers.some((provider) => !PROVIDERS.includes(provider))) throw new Error('Invalid review provider set.');
+    available = [...new Set(options.providers)];
+    if (available.length === 1) {
+      return decoratePlan(sameFamilyPlan(available[0], risk), risk, options);
     }
   }
-  // Grok is an implementer, not a review provider. Spend only the Claude
-  // subscription: same lens counts as other agent work, no Codex calls.
-  if (author === 'grok') return decoratePlan(sameFamilyPlan('claude', risk), risk, options);
-  const crossModel = author === 'claude' ? 'codex' : 'claude';
-  const authorModel = author === 'claude' ? 'claude' : 'codex';
-  if (author === 'human') {
-    if (risk === 'low') return decoratePlan({ reviewers: ['claude', 'codex'], coordinator: 'codex' }, risk, options);
-    if (risk === 'medium') return decoratePlan({ reviewers: ['claude', 'codex'], coordinator: 'codex' }, risk, options);
-    return decoratePlan({ reviewers: ['claude', 'codex', 'claude'], coordinator: 'codex' }, risk, options);
+  const nonClaudeOrder = options.preferCodex ? ['codex', 'antigravity'] : ['antigravity', 'codex'];
+  // Grok is an implementer, not a review provider: single-provider review
+  // preferring Claude when available, then the preferred non-Claude provider.
+  if (author === 'grok') {
+    return decoratePlan(sameFamilyPlan(pickFirst(['claude', ...nonClaudeOrder], available), risk), risk, options);
   }
+  if (author === 'human') {
+    if (available.includes('claude')) {
+      const lead = pickFirst(nonClaudeOrder, available);
+      if (risk === 'low') return decoratePlan({ reviewers: ['claude', lead], coordinator: lead }, risk, options);
+      if (risk === 'medium') return decoratePlan({ reviewers: ['claude', lead], coordinator: lead }, risk, options);
+      return decoratePlan({ reviewers: ['claude', lead, 'claude'], coordinator: lead }, risk, options);
+    }
+    const lead = pickFirst(nonClaudeOrder, available);
+    const other = available.find((provider) => provider !== lead) ?? lead;
+    if (risk === 'low') return decoratePlan({ reviewers: [other, lead], coordinator: lead }, risk, options);
+    if (risk === 'medium') return decoratePlan({ reviewers: [other, lead], coordinator: lead }, risk, options);
+    return decoratePlan({ reviewers: [other, lead, other], coordinator: lead }, risk, options);
+  }
+  const crossOrder = author === 'claude'
+    ? nonClaudeOrder
+    : author === 'antigravity'
+      ? ['claude', 'codex']
+      : ['claude', 'antigravity'];
+  const crossModel = pickFirst(crossOrder, available);
+  const authorModel = available.includes(author)
+    ? author
+    : (available.find((provider) => provider !== crossModel) ?? crossModel);
   if (risk === 'low') return decoratePlan({ reviewers: [crossModel], coordinator: crossModel }, risk, options);
   if (risk === 'medium') {
     return decoratePlan({ reviewers: [crossModel, authorModel], coordinator: crossModel }, risk, options);

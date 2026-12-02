@@ -12,8 +12,10 @@ API keys do not satisfy subscription authentication.
 
 By default all roles use the same project-selected model and initial effort
 per provider; a project can set them per role (see below).
-The defaults are GPT-6.2 Sol (`gpt-6.2-sol`; GPT-6.1 Sol before 1.20.0) and
-Claude Opus 5.5 (`claude-opus-5-5`), both at `high`, with a ceiling of `xhigh`.
+The defaults are Claude Opus 5.5 (`claude-opus-5-5`), Gemini 4 Neon
+(`gemini-4-neon`, via the Antigravity CLI `agy`), and GPT-6.2 Sol
+(`gpt-6.2-sol`; GPT-6.1 Sol before 1.20.0), all at `high`, with a ceiling of
+`xhigh`.
 
 Add these optional fields to your project's `.rove-sentinel.json`:
 
@@ -22,8 +24,9 @@ Add these optional fields to your project's `.rove-sentinel.json`:
   "schemaVersion": 1,
   "providers": "auto",
   "models": {
-    "codex": { "model": "gpt-6.2-sol", "effort": "high", "maxEffort": "xhigh" },
-    "claude": { "model": "claude-opus-5-5", "effort": "high", "maxEffort": "xhigh" }
+    "claude": { "model": "claude-opus-5-5", "effort": "high", "maxEffort": "xhigh" },
+    "antigravity": { "model": "gemini-4-neon", "effort": "high", "maxEffort": "xhigh" },
+    "codex": { "model": "gpt-6.2-sol", "effort": "high", "maxEffort": "xhigh" }
   }
 }
 ```
@@ -34,17 +37,55 @@ freezes that profile; engine updates preserve the custom configuration.
 
 | Setting | Choices and behavior |
 | --- | --- |
-| `providers` | `auto` (default), `both`, `claude`, or `codex` |
+| `providers` | `auto` (default), `both` (at least two authenticated providers), `claude`, `antigravity`, or `codex` |
 | `model` | A native CLI model identifier or supported alias available to your account |
 | `effort` | Initial reasoning effort; `high` by default |
 | `maxEffort` | Highest allowed second-pass effort; `xhigh` by default (`high` for Claude 4.6), or the initial effort if that is higher |
 
 Claude accepts `low`, `medium`, `high`, `xhigh`, and `max`, depending on the
-model. Codex can also accept `none` and `minimal` on models supporting them.
+model. Antigravity accepts `low`, `medium`, `high`, `xhigh`, and `max` (Gemini 4
+Neon accepts `low` through `xhigh`, never `none`, `minimal`, or `max`). Codex
+can also accept `none` and `minimal` on models supporting them.
 Sentinel rejects malformed identifiers, unknown settings, effort ceilings below
 the initial effort, and known incompatible choices. Other model capabilities
 and account access must be checked by the native CLI. A syntactically accepted
 identifier is not a promise that the provider grants your account access.
+
+### Availability-aware default routing
+
+Under `providers: "auto"`, Sentinel probes which native CLIs are installed and
+authenticated (`claude`, `agy`, and `codex`) and chooses the default reviewer
+pair from what is usable on the machine:
+
+- **Claude-authored changes (`claude/` or `--author claude`)**: lead with
+  **Antigravity (`gemini-4-neon`, `high`)** when `agy` is installed and
+  authenticated; fall back to **Codex (`gpt-6.2-sol`, `high`)** when `agy` is
+  not installed or signed in (or when `models.codex` is explicitly configured
+  without `models.antigravity`); fall back to single-provider Claude if neither
+  is available.
+- **Antigravity-authored changes (`antigravity/`, `agy/`, `gemini/`, or `--author antigravity`)**:
+  lead with **Claude**, falling back to **Codex** when Claude is unavailable,
+  or single-provider Antigravity if neither is available.
+- **Codex-authored changes (`codex/` or `--author codex`)**: lead with
+  **Claude**, falling back to **Antigravity** when Claude is unavailable, or
+  single-provider Codex if neither is available.
+- **Human-authored changes**: pair **Claude** and **Antigravity** by default
+  (switching the second provider to **Codex** when `agy` is unavailable or
+  `models.codex` is explicitly configured without `models.antigravity`), or
+  pair **Codex** and **Antigravity** when Claude is unavailable.
+
+To keep Codex (`gpt-6.2-sol`) as the peer reviewer for Claude-authored changes
+even when `agy` is installed and signed in, configure `models.codex` explicitly
+in `.rove-sentinel.json` (or set `"providers": "codex"`):
+
+```json
+{
+  "schemaVersion": 1,
+  "models": {
+    "codex": { "model": "gpt-6.2-sol", "effort": "high", "maxEffort": "xhigh" }
+  }
+}
+```
 
 For example, to use only Codex with an available GPT-6 Sol model:
 
@@ -146,16 +187,16 @@ plans still use only one provider.
 
 ## Provider failures, usage limits and fallback
 
-Under `auto`, a review falls back to the other provider when one provider's
-work fails the round, whatever the cause: a shard or lens reviewer, or the
-adjudicator, that still fails after its one retry, through an error, a
+Under `auto`, a review falls back to the remaining provider(s) when one
+provider's work fails the round, whatever the cause: a shard or lens reviewer,
+or the adjudicator, that still fails after its one retry, through an error, a
 timeout, malformed output or a review it still reports incomplete. The same
-holds for Claude and Codex. A provider that reports its subscription's usage
-limit is not retried, since it would refuse again: the review falls back at
-once. Sentinel recognizes a usage limit from the CLI's own error output, only
-when a provider run failed and left no answer, and reads the reset time it
-reports; a review that completed is never read for it, whatever its text
-quotes.
+holds for Claude, Antigravity, and Codex. A provider that reports its
+subscription's usage limit is not retried, since it would refuse again: the
+review falls back at once. Sentinel recognizes a usage limit from the CLI's own
+error output, only when a provider run failed and left no answer, and reads the
+reset time it reports; a review that completed is never read for it, whatever
+its text quotes.
 
 The round that failed ends with its own report, and its evidence, kept shard
 reviews included, is discarded. The review then restarts once, from scratch,
@@ -170,7 +211,7 @@ provider: when every provider is held, those held for a failure are tried.
 | Requirement | A provider is held | A provider's work fails the round |
 | --- | --- | --- |
 | `auto` | Left out of the review; if every provider is held for its usage limit, the review fails and names each retry time | The review restarts once without it, and holds it. A second failure fails closed |
-| `both`, `claude`, `codex` | A usage limit refuses the review, naming the provider and its retry time; a failure hold is not read | The round fails closed. Nothing falls back, and only a usage limit is held |
+| `both`, `claude`, `antigravity`, `codex` | A usage limit refuses the review when it leaves the requirement unsatisfied, naming the provider and its retry time; a failure hold is not read | The round fails closed. Nothing falls back, and only a usage limit is held |
 
 A review never falls back over a safety stop: a provider process tree whose
 cleanup could not be verified (the watcher pauses on it), the launch fence of
@@ -201,9 +242,11 @@ usage limit, and which of them were not yet seen from a live CLI, is in the
 
 ## Accounts
 
-You may have several accounts (subscriptions) of the same CLI. Claude Code
+You may have several accounts (subscriptions) of Claude Code or Codex. Claude Code
 chooses its account by the folder in `CLAUDE_CONFIG_DIR` (default
 `~/.claude`), and Codex by the folder in `CODEX_HOME` (default `~/.codex`).
+Antigravity uses your OS keyring under your signed-in Google account and does
+not participate in multi-account folder rotation.
 Declare the accounts Sentinel may review with in a per-user accounts file,
 each with a label of your own:
 
@@ -301,11 +344,19 @@ it). Both models take `low` through `max` effort, never `none` or `minimal`.
 Claude Opus 5.5 needs Claude Code 2.1.280 or later; Sonnet 5.5 needs 2.1.284.
 This does not guarantee account access. Default Opus 5.5 was qualified with
 Claude Code 2.1.284 at both effort levels.
+Antigravity (`gemini-4-neon` at `high` with ceiling `xhigh`) needs Antigravity
+CLI (`agy`) 1.5.22 or later (which added `agy usage --json`), signed in with
+your Google account via `agy`. Inherited `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+`GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH` variables are scrubbed on normal
+runs, and `agy usage --json` rejects API-key-only sessions. Live qualification
+against a signed-in Antigravity CLI is recorded in
+[validation](validation.md).
 
 Read the providers' current documentation for their model lists and controls:
 [OpenAI model selection](https://learn.chatgpt.com/docs/models),
-[GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), and
-[Claude Code model configuration](https://code.claude.com/docs/en/model-config).
+[GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol),
+[Claude Code model configuration](https://code.claude.com/docs/en/model-config),
+and [Antigravity CLI models](https://antigravity.google/docs/models).
 Use the native CLIs' model pickers to inspect models offered to your account.
 
 `gate --dry-run` plans the configured routing without probing authentication or

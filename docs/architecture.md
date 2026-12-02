@@ -1,9 +1,9 @@
 # How Rove Sentinel works
 
-Sentinel is a local Node.js orchestrator. Claude Code and Codex provide the
-reviewer processes; Sentinel prepares context, validates structured output,
-applies policy, and owns the final record. It does not embed an LLM or copy
-provider code into the package.
+Sentinel is a local Node.js orchestrator. Claude Code, Antigravity (`agy`), and
+Codex provide the reviewer processes; Sentinel prepares context, validates
+structured output, applies policy, and owns the final record. It does not embed
+an LLM or copy provider code into the package.
 
 ```mermaid
 flowchart TD
@@ -106,7 +106,9 @@ its first turns on reads, and no tool output can come back with its middle
 elided. The material sits between markers that carry a per-review nonce, with
 the block every reviewer shares first (and a brief per-provider stagger on
 multi-shard waves so sibling calls warm the provider's prompt prefix cache).
-Prompts reach both CLIs on standard input, so no command-line limit applies.
+Prompts reach all three CLIs on standard input (plain text for Claude Code and
+Codex; a single `stream-json` user event for Antigravity), so no command-line
+limit applies.
 Larger material is read from files in parts, as described above; inlined
 material counts as read.
 
@@ -137,11 +139,18 @@ each provider reviews under one of them, never the author's own while another
 is usable; a failing account is held and the review restarts with the
 provider's next account before the provider is dropped.
 
-Author-family routing normally puts the other provider in the lead. Human
-changes use risk-based routing. The inherited `grok/` author label prefers
-Claude; there is no Grok provider. A single authenticated provider preserves role
-counts and fresh contexts while the report records reduced model diversity.
-Installed model/effort settings and bounded escalation are described in [models](models.md).
+Author-family routing adapts to which providers are installed and authenticated
+and normally puts an opposing provider in the lead: Claude-authored work leads
+with Antigravity when available (unless `models.codex` is explicitly configured
+without `models.antigravity`), else Codex; Antigravity-authored (`antigravity/`,
+`agy/`, `gemini/`) and Codex-authored work lead with Claude, else the remaining
+opposing provider. Human changes use risk-based routing (pairing Claude and
+Antigravity by default, or Claude and Codex when Antigravity is unavailable or
+`models.codex` is configured). The inherited `grok/` author label prefers
+Claude; there is no Grok provider. A single authenticated provider preserves
+role counts and fresh contexts while the report records reduced model diversity.
+Installed model/effort settings and bounded escalation are described in
+[models](models.md).
 
 Deterministic lanes run beside the model review, with no model call, and
 report hits on added lines (plus newly introduced hard syntax/undefined-name

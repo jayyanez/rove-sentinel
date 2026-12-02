@@ -177,6 +177,10 @@ export function subscriptionEnvironment(source = process.env) {
   if (env.ROVE_REVIEW_ALLOW_API_BILLING !== '1') {
     delete env.ANTHROPIC_API_KEY;
     delete env.OPENAI_API_KEY;
+    delete env.GEMINI_API_KEY;
+    delete env.GOOGLE_API_KEY;
+    delete env.GOOGLE_GEMINI_BASE_URL;
+    delete env.AGY_ADC_AUTH;
   }
   return env;
 }

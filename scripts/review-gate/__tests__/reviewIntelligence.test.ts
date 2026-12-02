@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { matchingPathRules, normalizeConfig } from '../config.mjs';
-import { followupReviewerSchemaForBlockers } from '../constants.mjs';
+import { followupReviewerSchemaForBlockers, GATE_VERSION } from '../constants.mjs';
 import { createContextBundle, reviewPolicySnapshot, selectReviewLessons } from '../context.mjs';
 import { applyConvergencePolicy, undisposedAdvisories } from '../convergence.mjs';
 import { undisposedRefusal } from '../dispositions.mjs';
@@ -937,9 +937,11 @@ describe('self-review regressions (1.21.0)', () => {
   });
 
   it('keeps every shard of low-risk agent-authored work on the opposing provider while preserving 1-shard dual-pass', () => {
-    expect(reviewPlan('low', 'claude').reviewers).toEqual(['codex']);
+    expect(reviewPlan('low', 'claude').reviewers).toEqual(['antigravity']);
+    expect(reviewPlan('low', 'claude', { providers: ['claude', 'codex'] }).reviewers).toEqual(['codex']);
+    expect(reviewPlan('low', 'antigravity').reviewers).toEqual(['claude']);
     expect(reviewPlan('low', 'codex').reviewers).toEqual(['claude']);
-    expect(reviewPlan('low', 'human').reviewers).toEqual(['claude', 'codex']);
+    expect(reviewPlan('low', 'human').reviewers).toEqual(['claude', 'antigravity']);
   });
 
   it('refuses cross-batch consolidation dismissals that downgrade priority or erase persisting blocker identity', async () => {
@@ -1420,7 +1422,7 @@ describe('self-review regressions (1.21.0)', () => {
     });
     // A boolean flag with `=no` must NOT be parsed as `true` (`limits --json=no` prints text, not JSON).
     const limitsWithEquals = execFileSync(process.execPath, [cliPath, 'limits', '--json=no'], { encoding: 'utf8' });
-    expect(limitsWithEquals).toContain('Rove Sentinel 1.21.3:');
+    expect(limitsWithEquals).toContain(`Rove Sentinel ${GATE_VERSION}:`);
     expect(() => JSON.parse(limitsWithEquals)).toThrow();
     expect(() => execFileSync(process.execPath, [
       cliPath, 'gate', '--repo', root, '--state-root', stateRoot, '--base', base, '--head', head, '--dry-run', '--intent=', '--json',

@@ -1,7 +1,7 @@
 import { GATE_VERSION, LIMITS, PROVIDER_PROFILE } from './constants.mjs';
-import { CODEX_MODEL_CLIENTS } from './modelSettings.mjs';
+import { ANTIGRAVITY_MIN_CLIENT, CODEX_MODEL_CLIENTS } from './modelSettings.mjs';
 
-// What this engine version accepts and where it stops (1.21.3), from the
+// What this engine version accepts and where it stops (1.22.0), from the
 // limits it enforces, so an agent in a consuming project can ask the
 // installed engine (`rove-sentinel limits`) instead of carrying a rule it
 // learned from an earlier version. Every release reviews this file: the
@@ -14,6 +14,7 @@ const minutes = (ms) => `${Math.round(ms / 60_000)} min`;
 
 export function sentinelLimits() {
   const codexModel = PROVIDER_PROFILE.codexReviewer.model;
+  const antigravityModel = PROVIDER_PROFILE.antigravityReviewer.model;
   return {
     version: GATE_VERSION,
     review: [
@@ -87,7 +88,7 @@ export function sentinelLimits() {
       {
         id: 'provider-fallback',
         limit: '1 restart per review',
-        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude or codex nothing falls back, and a usage limit refuses the review until its reset. gate --force tries every provider; status lists the holds.`,
+        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude, antigravity or codex nothing falls back, and a usage limit refuses the review when it leaves the requirement unsatisfied until its reset. gate --force tries every provider; status lists the holds.`,
       },
       {
         id: 'local-installation',
@@ -113,6 +114,11 @@ export function sentinelLimits() {
         id: 'codex-client',
         limit: `Codex ${CODEX_MODEL_CLIENTS[codexModel].join('.')}`,
         text: `The default Codex model, ${codexModel}, needs Codex CLI ${CODEX_MODEL_CLIENTS[codexModel].join('.')} or later (gpt-6.1-sol, the default before 1.20.0, needs ${CODEX_MODEL_CLIENTS['gpt-6.1-sol'].join('.')}). A review, or doctor, that selects Codex with an older client refuses before any model work and names the version; Sentinel never picks another model. Update Codex, or pin a model it supports in the project's models.`,
+      },
+      {
+        id: 'antigravity-client',
+        limit: `Antigravity ${ANTIGRAVITY_MIN_CLIENT.join('.')}`,
+        text: `The Antigravity provider (${antigravityModel} at high with ceiling xhigh by default) needs Antigravity CLI (agy) ${ANTIGRAVITY_MIN_CLIENT.join('.')} or later, authenticated through a signed-in Google account (API keys are scrubbed and rejected by agy usage --json). When agy is installed and authenticated, Claude-authored and human-authored reviews default to Antigravity instead of Codex unless models.codex is explicitly configured (or providers selects codex).`,
       },
     ],
     superseded: [

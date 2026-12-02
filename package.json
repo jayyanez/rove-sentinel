@@ -1,8 +1,8 @@
 {
   "name": "rove-sentinel",
-  "version": "1.21.3",
+  "version": "1.22.0",
   "sentinelEngineProtocol": 1,
-  "description": "Commit-bound code review with your authenticated Claude Code and Codex CLIs",
+  "description": "Commit-bound code review with your authenticated Claude Code, Antigravity, and Codex CLIs",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Jay Yanez",

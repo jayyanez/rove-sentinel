@@ -3,7 +3,7 @@
 [Back to the overview](../README.md) · [Your first review](usage.md)
 
 These instructions pin the
-[v1.21.3 release](https://github.com/jayyanez/rove-sentinel/releases/tag/v1.21.3)
+[v1.22.0 release](https://github.com/jayyanez/rove-sentinel/releases/tag/v1.22.0)
 as an exact dependency. Confirm its archive is listed before installing.
 To work on Sentinel itself, see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
@@ -11,22 +11,25 @@ To work on Sentinel itself, see
 ## What you need
 
 Use Windows for the first supported release. Install Node.js 22 or later,
-Git, GitHub CLI (`gh`), and at least one of **Claude Code** or **Codex CLI**
-separately. Selected AI tools must be on PATH and authenticated: Claude Code through a Claude
-subscription, Codex through ChatGPT. An API key alone does not satisfy this
-release's installation checks. Your accounts need access to the configured
-models; usage consumes your own provider allowances.
+Git, GitHub CLI (`gh`), and at least one of **Claude Code**, **Antigravity CLI
+(`agy`)**, or **Codex CLI** separately. Selected AI tools must be on PATH and
+authenticated: Claude Code through a Claude subscription, Antigravity through a
+signed-in Google account (`agy`), Codex through ChatGPT. An API key alone does
+not satisfy this release's installation checks. Your accounts need access to the
+configured models; usage consumes your own provider allowances.
 
-On Windows, use native `claude.exe` and `codex.exe` launchers. The qualified
-adapter launches executables directly without a command shell; installations
-that expose only `.cmd` or `.ps1` wrappers are not supported by this release.
-Run `Get-Command claude,codex` in PowerShell and check that the installed providers resolve to
-executables, then run `doctor` below. This is a current portability limitation.
+On Windows, use native `claude.exe`, `agy.exe`, and `codex.exe` launchers. The
+qualified adapter launches executables directly without a command shell;
+installations that expose only `.cmd` or `.ps1` wrappers are not supported by
+this release. Run `Get-Command claude,agy,codex` in PowerShell and check that
+the installed providers resolve to executables, then run `doctor` below. This is
+a current portability limitation.
 
 Install the external tools using their official instructions:
 [Node.js](https://nodejs.org/en/download), [Git](https://git-scm.com/downloads),
 [GitHub CLI](https://cli.github.com/),
 [Claude Code](https://code.claude.com/docs/en/overview),
+[Antigravity CLI](https://antigravity.google/docs/install),
 and [Codex](https://developers.openai.com/codex/cli).
 Complete each tool's own sign-in flow. Sentinel does not provide accounts or
 ask you to paste provider credentials into its configuration.
@@ -41,7 +44,7 @@ github.com only.
 From your project directory, choose the command for its package manager:
 
 ```powershell
-npm install --save-dev --save-exact --allow-remote=root https://github.com/jayyanez/rove-sentinel/releases/download/v1.21.3/rove-sentinel-1.21.3.tgz
+npm install --save-dev --save-exact --allow-remote=root https://github.com/jayyanez/rove-sentinel/releases/download/v1.22.0/rove-sentinel-1.22.0.tgz
 ```
 
 From npm 12, npm refuses a dependency given as a URL (`EALLOWREMOTE`)
@@ -53,7 +56,7 @@ Releases before npm 12 install the URL without it.
 Or with pnpm:
 
 ```powershell
-pnpm add --save-dev --save-exact https://github.com/jayyanez/rove-sentinel/releases/download/v1.21.3/rove-sentinel-1.21.3.tgz
+pnpm add --save-dev --save-exact https://github.com/jayyanez/rove-sentinel/releases/download/v1.22.0/rove-sentinel-1.22.0.tgz
 ```
 
 This is a GitHub Release archive; the instructions do not depend on an npm
@@ -81,8 +84,8 @@ Inspect and commit these files. Start with the default configuration: the
 built-in review charter, no visual evidence rules, and no automatic Cargo builds.
 See [configuration](configuration.md) before enabling project integrations, and
 [models](models.md) to choose providers, model identifiers and reasoning effort.
-The model defaults require Codex 0.170.0+ (since 1.20; 0.159.0+ before) and/or
-Claude Code 2.1.280+.
+The model defaults require Claude Code 2.1.280+, Antigravity CLI (`agy`)
+1.5.22+, and/or Codex 0.170.0+ (since 1.20; 0.159.0+ before).
 
 ## 3. Install from a trusted, stable checkout
 
@@ -130,7 +133,7 @@ no `package.json`, lockfile, `.npmrc`, `.rove-sentinel.json` or `.githooks/`.
 1. Install Sentinel outside the repository, globally:
 
    ```powershell
-   npm install --global --allow-remote=root https://github.com/jayyanez/rove-sentinel/releases/download/v1.21.3/rove-sentinel-1.21.3.tgz
+   npm install --global --allow-remote=root https://github.com/jayyanez/rove-sentinel/releases/download/v1.22.0/rove-sentinel-1.22.0.tgz
    ```
 
    or with `npm install` in a folder of its own, and run its

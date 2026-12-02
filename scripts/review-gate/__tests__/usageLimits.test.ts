@@ -253,7 +253,7 @@ describe('subscription selection with usage-limit records', () => {
     const result = await detectSubscriptions('repo', { run, env, holds: { codex: record(96) } });
     expect(result.selected).toEqual(['claude']);
     expect(result.availability.codex).toMatchObject({ available: false, error: expect.stringMatching(/^codex usage limit reached; retry after 2026-11-10T12:00:00.000Z$/) });
-    expect(run.mock.calls.every(([command]) => command === 'claude')).toBe(true);
+    expect(run.mock.calls.some(([command]) => command === 'codex')).toBe(false);
   });
 
   it('names every reset time when no provider remains, and never falls back under an explicit requirement', async () => {
@@ -307,7 +307,30 @@ describe('failure holds', () => {
       code: 0, stderr: '', stdout: args[0] === '--version' ? `${command} 1.0` : command === 'claude' ? '{"loggedIn":true,"authMethod":"claude.ai"}' : 'Logged in using ChatGPT',
     }));
     expect((await detectSubscriptions('repo', { run: both, env, exclude: ['codex'] })).selected).toEqual(['claude']);
-    expect(both.mock.calls.every(([command]) => command === 'claude')).toBe(true);
+    expect(both.mock.calls.some(([command]) => command === 'codex')).toBe(false);
+  });
+
+  it('classifies Antigravity quota exhaustion errors and reset durations while ignoring capacity retries', async () => {
+    const { classifyUsageLimit, usageLimitFromFailure } = await import('../usageLimits.mjs');
+    const found = classifyUsageLimit('You have exhausted your quota on this model. Resets in 3d 3h 59m.', { now });
+    expect(found).toMatchObject({
+      resetAt: now + ((3 * 24 + 3) * 60 + 59) * 60_000,
+      message: expect.stringContaining('exhausted your quota'),
+    });
+    expect(classifyUsageLimit('HTTP 503 MODEL_CAPACITY_EXHAUSTED, retrying', { now })).toBeNull();
+    const ndjson = [
+      JSON.stringify({ event: 'init', conversation_id: 'c1', init: { cwd: '/tmp' } }),
+      JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'You have exhausted your quota on this model. Resets in 4h 20m.' } }),
+    ].join('\n');
+    const failure = usageLimitFromFailure('antigravity', {
+      code: 'NON_ZERO_EXIT',
+      result: { stdout: ndjson, stderr: '' },
+    }, { now });
+    expect(failure).toMatchObject({
+      code: 'PROVIDER_USAGE_LIMIT',
+      provider: 'antigravity',
+      resetAt: now + (4 * 60 + 20) * 60_000,
+    });
   });
 });
 

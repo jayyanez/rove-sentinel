@@ -6,8 +6,8 @@
 | macOS | Apple silicon, as a second computer: LaunchAgent, watcher, gate and hook qualified on 1.15.0; automatic engine updates remain Windows only |
 | Linux | Portable core exists; no supported scheduler integration or live qualification |
 | Local installation (`install --local`) | Qualified live on Windows on 1.19.0; on macOS only its deterministic tests run |
-| Review providers | Claude Code and/or Codex, subscription-authenticated; project-selected models/efforts |
-| Windows launchers | Native `claude.exe` and `codex.exe`; shell-only wrappers are not supported |
+| Review providers | Claude Code, Antigravity (`agy`), and/or Codex, subscription-authenticated; project-selected models/efforts (Antigravity CLI has deterministic test coverage on 1.22.0; live qualification against a signed-in Google account is pending) |
+| Windows launchers | Native `claude.exe`, `agy.exe`, and `codex.exe`; shell-only wrappers are not supported |
 | Git host | Local Git; automatic PR comments for github.com |
 | Branch convention | `origin/main` by default; explicit base supported for direct review |
 | Inputs | Committed diffs; no review of uncommitted editor buffers |
@@ -20,8 +20,10 @@
 | Multiple projects | Separate watcher and policy per repository; shared immutable runtime downloads per OS account |
 
 The first release does not implement GitHub Copilot, OpenCode, Muse, Grok Build,
-Gemini, or arbitrary provider plugins. The `grok` author label is routing
-metadata, not a provider integration. There is no API-only configuration,
+standalone Gemini API clients, or arbitrary provider plugins. Antigravity (`agy`)
+runs Google models through the official Antigravity CLI with a signed-in Google
+account. The `grok` author label is routing metadata, not a provider integration.
+There is no API-only configuration,
 credential sharing service, web UI, IDE extension, GitLab/GitHub Enterprise
 publisher, required GitHub status check, auto-merge, or hosted continuous service.
 

@@ -286,7 +286,7 @@ export function buildInstallPlan({
     const carriedPath = watcherPath(environment.PATH ?? environment.Path, repoRoot);
     const toolPath = carriedPath ? `set "PATH=${carriedPath}"\r\n` : '';
     const startLogPath = path.win32.join(stateRoot, 'watcher-start.log');
-    const wrapper = `@echo off\r\n${stateEnvironment}${toolSettings}${toolPath}set "ROVE_REVIEW_ALLOW_API_BILLING="\r\nset "ANTHROPIC_API_KEY="\r\nset "OPENAI_API_KEY="\r\n${[
+    const wrapper = `@echo off\r\n${stateEnvironment}${toolSettings}${toolPath}set "ROVE_REVIEW_ALLOW_API_BILLING="\r\nset "ANTHROPIC_API_KEY="\r\nset "OPENAI_API_KEY="\r\nset "GEMINI_API_KEY="\r\nset "GOOGLE_API_KEY="\r\nset "GOOGLE_GEMINI_BASE_URL="\r\nset "AGY_ADC_AUTH="\r\n${[
       nodePath,
       cliPath,
       'watch',
@@ -339,6 +339,10 @@ export function buildInstallPlan({
 ${carried}    <key>ROVE_REVIEW_ALLOW_API_BILLING</key><string></string>
     <key>ANTHROPIC_API_KEY</key><string></string>
     <key>OPENAI_API_KEY</key><string></string>
+    <key>GEMINI_API_KEY</key><string></string>
+    <key>GOOGLE_API_KEY</key><string></string>
+    <key>GOOGLE_GEMINI_BASE_URL</key><string></string>
+    <key>AGY_ADC_AUTH</key><string></string>
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>/dev/null</string>

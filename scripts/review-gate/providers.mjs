@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { profileFor } from './modelSettings.mjs';
+import { profileFor, providerCommand } from './modelSettings.mjs';
 
 import {
   coordinatorSchemaForCandidates,
@@ -388,6 +388,124 @@ export function buildCodexArgs({
   return args;
 }
 
+export function antigravityPermissionPath(directory) {
+  const slashed = String(directory ?? '').replace(/\\/g, '/');
+  const normalized = slashed.length > 1 ? slashed.replace(/\/+$/, '') : slashed;
+  // eslint-disable-next-line no-control-regex
+  if (!normalized || /[)\u0000-\u001f]/.test(normalized)) {
+    throw new Error('Antigravity review path cannot be represented safely in a permission rule.');
+  }
+  return normalized;
+}
+
+/**
+ * Per-session Antigravity CLI settings for read-only review execution:
+ * default mode (never `auto`), `request-review`, no non-workspace access
+ * outside the explicitly allowed read-only review directories, no API-key
+ * provider routing, no credit overages, and explicit deny rules for writes,
+ * shell commands, web access, and MCP tools. Passing the checkout only as a
+ * `read_file` allow rule (not `--add-dir`) prevents Antigravity from loading
+ * untrusted workspace hooks, MCP servers, rules, or skills from the diff.
+ */
+export function buildAntigravitySettings({ checkout, contextDirectory }) {
+  const allow = [...new Set([checkout, contextDirectory].filter(Boolean).map((dir) => `read_file(${antigravityPermissionPath(dir)})`))];
+  return {
+    agentMode: '',
+    toolPermission: 'request-review',
+    allowNonWorkspaceAccess: false,
+    enableTerminalSandbox: true,
+    disableSlashCommands: true,
+    modelProvider: '',
+    useG1Credits: false,
+    permissions: {
+      allow,
+      deny: [
+        'write_file(*)',
+        'command(*)',
+        'unsandboxed(*)',
+        'read_url(*)',
+        'execute_url(*)',
+        'mcp(*)',
+      ],
+    },
+  };
+}
+
+export function antigravityStreamInput(prompt) {
+  return `${JSON.stringify({ event: 'user', message: { content: String(prompt ?? '') } })}\n`;
+}
+
+export function buildAntigravityArgs({
+  schemaPath,
+  settingsPath,
+  prompt,
+  model = PROVIDER_PROFILE.antigravityReviewer.model,
+  effort = PROVIDER_PROFILE.antigravityReviewer.effort,
+  stdin = false,
+}) {
+  const args = [
+    '--disable-slash-commands',
+    '--sandbox',
+    '--settings',
+    settingsPath,
+    '--json-schema',
+    schemaPath,
+  ];
+  if (stdin) {
+    args.push('--input-format', 'stream-json', '--output-format', 'stream-json');
+  } else {
+    args.push('-p', prompt, '--output-format', 'json');
+  }
+  if (model) args.push('--model', model);
+  if (effort) args.push('--effort', effort);
+  return args;
+}
+
+export function parseAntigravityOutput(stdout) {
+  const text = String(stdout ?? '').trim();
+  if (!text) throw new Error('Antigravity provider returned empty output.');
+  let envelope = null;
+  try {
+    const direct = JSON.parse(text);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      if (direct.event) {
+        envelope = direct.event === 'result' && direct.result && typeof direct.result === 'object' ? direct.result : null;
+      } else {
+        envelope = direct;
+      }
+    }
+  } catch {
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event && typeof event === 'object' && event.event === 'result' && event.result && typeof event.result === 'object') {
+        envelope = event.result;
+      }
+    }
+  }
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    throw new Error('Antigravity provider returned no terminal result envelope.');
+  }
+  if (envelope.status && envelope.status !== 'SUCCESS') {
+    throw Object.assign(new Error(`Antigravity provider returned ${envelope.status}: ${truncate(envelope.error || 'unknown error')}`), {
+      providerError: typeof envelope.error === 'string' ? envelope.error : '',
+    });
+  }
+  if (typeof envelope.finished_reason === 'string' && envelope.finished_reason) {
+    throw Object.assign(new Error(`Antigravity provider did not complete: ${envelope.finished_reason}.`), {
+      providerError: typeof envelope.error === 'string' ? envelope.error : '',
+    });
+  }
+  if (envelope.structured_output && typeof envelope.structured_output === 'object' && !Array.isArray(envelope.structured_output)) {
+    return envelope.structured_output;
+  }
+  if (typeof envelope.response === 'string' && envelope.response.trim()) {
+    return JSON.parse(envelope.response);
+  }
+  throw new Error('Antigravity provider returned no structured output.');
+}
+
 export function parseClaudeOutput(stdout) {
   const envelope = JSON.parse(stdout);
   if (Array.isArray(envelope.permission_denials) && envelope.permission_denials.length > 0) {
@@ -454,7 +572,7 @@ function isProviderAnswer(value) {
 async function salvageOrUsageLimit(provider, error, failure, options) {
   let salvaged;
   try {
-    salvaged = await salvageProviderJson(error, options);
+    salvaged = await salvageProviderJson(error, { ...options, provider });
   } catch (unsalvaged) {
     // Only a run that failed and left no answer is read for a usage limit.
     throw usageLimitFromFailure(provider, failure ?? unsalvaged) ?? unsalvaged;
@@ -479,11 +597,11 @@ const reviewerOutput = providerOutput(normalizeReviewerResult);
 const scoutOutput = providerOutput(normalizeScoutResult);
 const coordinatorOutput = providerOutput(normalizeCoordinatorResult);
 
-export async function salvageProviderJson(error, { filePath } = {}) {
+export async function salvageProviderJson(error, { filePath, provider } = {}) {
   const stdout = error?.result?.stdout;
   if (typeof stdout === 'string' && stdout.trim()) {
     try {
-      return parseClaudeOutput(stdout);
+      return provider === 'antigravity' ? parseAntigravityOutput(stdout) : parseClaudeOutput(stdout);
     } catch {
       // Fall through to the sidecar file (Codex) or rethrow the original error.
     }
@@ -1050,9 +1168,63 @@ No further escalation, tool allowance, or candidate allowance is available.`;
   return second;
 }
 
+async function runAntigravityJsonOnce({
+  checkout, bundle, schema, schemaPath, prompt, profile, timeoutMs, runner,
+}) {
+  const env = {
+    ...providerEnvironment('antigravity', null),
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+  };
+  let resolvedSchemaPath = schemaPath;
+  if (!resolvedSchemaPath) {
+    resolvedSchemaPath = path.join(bundle.directory, `agy-schema-${randomUUID()}.json`);
+    await writeFile(resolvedSchemaPath, `${JSON.stringify(schema, null, 2)}\n`, 'utf8');
+  }
+  const settingsPath = path.join(bundle.directory, `agy-settings-${randomUUID()}.json`);
+  const settings = buildAntigravitySettings({ checkout, contextDirectory: bundle.directory });
+  await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+  let completed = null;
+  try {
+    completed = await runner(
+      providerCommand('antigravity'),
+      buildAntigravityArgs({
+        schemaPath: resolvedSchemaPath,
+        settingsPath,
+        prompt,
+        ...profile,
+        stdin: true,
+      }),
+      {
+        cwd: bundle.directory,
+        env,
+        timeoutMs,
+        input: antigravityStreamInput(prompt),
+        // Stream-json includes step updates ahead of the final result event.
+        maxOutputBytes: LIMITS.maxProcessOutputBytes * 4,
+      },
+    );
+    return parseAntigravityOutput(completed.stdout);
+  } catch (error) {
+    if (processTreeCleanupFailureCode(error)) throw error;
+    const failure = completed && !error?.providerError
+      ? { code: 'NON_ZERO_EXIT', result: { ...completed, stdout: '' } }
+      : null;
+    try {
+      return await salvageOrUsageLimit('antigravity', error, failure);
+    } catch (failureError) {
+      throw markProviderFailure(failureError);
+    }
+  }
+}
+
 async function runClaudeJson(options) {
   return runWithEffortEscalation({ ...options, provider: 'claude',
     run: (profile, prompt) => runClaudeJsonOnce({ ...options, profile, prompt }) });
+}
+
+async function runAntigravityJson(options) {
+  return runWithEffortEscalation({ ...options, provider: 'antigravity',
+    run: (profile, prompt) => runAntigravityJsonOnce({ ...options, profile, prompt }) });
 }
 
 /**
@@ -1100,6 +1272,28 @@ export async function runReviewer({
         schema,
         prompt,
         profile: profileFor('claude', 'Reviewer', bundle.modelConfig),
+        timeoutMs,
+        runner,
+      }),
+      provider,
+      roleIndex,
+      bounds,
+    );
+  }
+  if (provider === 'antigravity') {
+    let schemaPath = bundle.reviewerSchemaPath;
+    if (assignedBlockers.length || !schemaPath) {
+      schemaPath = path.join(bundle.directory, `agy-lens-${roleIndex}-${randomUUID()}.schema.json`);
+      await writeFile(schemaPath, `${JSON.stringify(schema, null, 2)}\n`, 'utf8');
+    }
+    return reviewerOutput(
+      await runAntigravityJson({
+        checkout,
+        bundle,
+        schema,
+        schemaPath,
+        prompt,
+        profile: profileFor('antigravity', 'Reviewer', bundle.modelConfig),
         timeoutMs,
         runner,
       }),
@@ -1200,6 +1394,28 @@ export async function runShardReviewer({
       bounds,
     );
   }
+  if (provider === 'antigravity') {
+    let schemaPath = bundle.reviewerSchemaPath;
+    if (assignedBlockers.length || !schemaPath) {
+      schemaPath = path.join(bundle.directory, `agy-shard-${roleIndex}-${randomUUID()}.schema.json`);
+      await writeFile(schemaPath, `${JSON.stringify(schema, null, 2)}\n`, 'utf8');
+    }
+    return reviewerOutput(
+      await runAntigravityJson({
+        checkout,
+        bundle,
+        schema,
+        schemaPath,
+        prompt,
+        profile: profileFor('antigravity', 'Shard', bundle.modelConfig),
+        timeoutMs,
+        runner,
+      }),
+      provider,
+      roleIndex,
+      bounds,
+    );
+  }
   if (provider === 'codex') {
     const outputPath = path.join(bundle.directory, `codex-shard-${roleIndex}-${randomUUID()}.json`);
     let schemaPath = bundle.reviewerSchemaPath;
@@ -1247,6 +1463,18 @@ export async function runScout({
       runner,
     }));
   }
+  if (provider === 'antigravity') {
+    return scoutOutput(await runAntigravityJson({
+      checkout,
+      bundle,
+      schema: SCOUT_SCHEMA,
+      schemaPath: bundle.scoutSchemaPath,
+      prompt,
+      profile: profileFor('antigravity', 'Scout', bundle.modelConfig),
+      timeoutMs: LIMITS.scoutTimeoutMs,
+      runner,
+    }));
+  }
   if (provider === 'codex') {
     const outputPath = path.join(bundle.directory, `codex-scout-${randomUUID()}.json`);
     return scoutOutput(await runCodexJson({
@@ -1276,6 +1504,23 @@ export async function runHypothesisReviewer({
         schema: REVIEWER_SCHEMA,
         prompt,
         profile: profileFor('claude', 'Hypothesis', bundle.modelConfig),
+        timeoutMs: LIMITS.hypothesisTimeoutMs,
+        runner,
+      }),
+      provider,
+      roleIndex,
+      bounds,
+    );
+  }
+  if (provider === 'antigravity') {
+    return reviewerOutput(
+      await runAntigravityJson({
+        checkout,
+        bundle,
+        schema: REVIEWER_SCHEMA,
+        schemaPath: bundle.reviewerSchemaPath,
+        prompt,
+        profile: profileFor('antigravity', 'Hypothesis', bundle.modelConfig),
         timeoutMs: LIMITS.hypothesisTimeoutMs,
         runner,
       }),
@@ -1334,6 +1579,23 @@ export async function runIntegrationReviewer({
         schema: REVIEWER_SCHEMA,
         prompt,
         profile: profileFor('claude', 'Hypothesis', bundle.modelConfig),
+        timeoutMs: LIMITS.hypothesisTimeoutMs,
+        runner,
+      }),
+      provider,
+      roleIndex,
+      bounds,
+    );
+  }
+  if (provider === 'antigravity') {
+    return reviewerOutput(
+      await runAntigravityJson({
+        checkout,
+        bundle,
+        schema: REVIEWER_SCHEMA,
+        schemaPath: bundle.reviewerSchemaPath,
+        prompt,
+        profile: profileFor('antigravity', 'Hypothesis', bundle.modelConfig),
         timeoutMs: LIMITS.hypothesisTimeoutMs,
         runner,
       }),
@@ -1488,6 +1750,20 @@ export async function runCoordinator({
       schema,
       prompt,
       profile: profileFor('claude', 'Coordinator', bundle.modelConfig),
+      timeoutMs: LIMITS.coordinatorTimeoutMs,
+      runner,
+    }));
+  }
+  if (provider === 'antigravity') {
+    const schemaPath = path.join(bundle.directory, `agy-coordinator-${batchIndex}-${randomUUID()}.schema.json`);
+    await writeFile(schemaPath, `${JSON.stringify(schema, null, 2)}\n`, 'utf8');
+    return coordinatorOutput(await runAntigravityJson({
+      checkout,
+      bundle,
+      schema,
+      schemaPath,
+      prompt,
+      profile: profileFor('antigravity', 'Coordinator', bundle.modelConfig),
       timeoutMs: LIMITS.coordinatorTimeoutMs,
       runner,
     }));

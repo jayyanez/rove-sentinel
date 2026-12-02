@@ -273,12 +273,22 @@ describe('review-gate native installer plans', () => {
         ROVE_REVIEW_ALLOW_API_BILLING: '1',
         ANTHROPIC_API_KEY: 'anthropic-key',
         OPENAI_API_KEY: 'openai-key',
+        GEMINI_API_KEY: 'gemini-key',
+        GOOGLE_API_KEY: 'google-key',
+        AGY_ADC_AUTH: 'true',
       },
     }))
       .rejects.toThrow('Claude Code authentication status returned invalid JSON');
-    expect(run).toHaveBeenCalledTimes(6);
+    expect(run).toHaveBeenCalledTimes(8);
     for (const call of run.mock.calls) {
-      expect(call[2]).toMatchObject({ allowFailure: true, env: {} });
+      expect(call[2]).toMatchObject({ allowFailure: true });
+      const env = call[2].env;
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.OPENAI_API_KEY).toBeUndefined();
+      expect(env.GEMINI_API_KEY).toBeUndefined();
+      expect(env.GOOGLE_API_KEY).toBeUndefined();
+      expect(env.AGY_ADC_AUTH).toBeUndefined();
+      expect(env.ROVE_REVIEW_ALLOW_API_BILLING).toBeUndefined();
     }
   });
 

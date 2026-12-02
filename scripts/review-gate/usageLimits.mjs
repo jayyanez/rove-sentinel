@@ -65,6 +65,11 @@ const LIMIT_PHRASES = [
   /\b(?:5-hour|five-hour|weekly|daily|monthly|session|opus|sonnet) limits? reached\b/i,
   // "You're out of extra usage".
   /\bout of (?:extra )?usage\b/i,
+  // Antigravity: "You have exhausted your quota on this model.",
+  // "model quota exhausted", "quota limit reached".
+  /\bexhausted your quota\b/i,
+  /\b(?:model|account|plan|subscription)\s+quota\s+(?:exhausted|exceeded|reached)\b/i,
+  /\bquota\s+(?:exhausted|limit\s+(?:reached|exceeded))\b/i,
 ];
 
 const sanitize = (text) => String(text)
@@ -161,8 +166,8 @@ function parseResetCandidate(text, now) {
   if (inSeconds) return now + Number(inSeconds[1]) * 1000;
   const at = text.match(/"?resets_at"?\s*[:=]\s*"?(\d{9,13}|\d{4}-\d{2}-\d{2}T[^"\s,}]+)/i);
   if (at) return /^\d+$/.test(at[1]) ? epochMs(at[1]) : Date.parse(at[1]);
-  // "try again in 2 days 3 hours 5 minutes", "try again in 45 min".
-  const duration = text.match(/\btry again in\s+((?:\d+\s*[a-z]+[\s,]*(?:and\s+)?)+)/i);
+  // "try again in 2 days 3 hours 5 minutes", "resets in 3d 3h 59m", "try again in 45 min".
+  const duration = text.match(/\b(?:try again|resets?)\s+in\s+((?:\d+\s*[a-z]+[\s,]*(?:and\s+)?)+)/i);
   if (duration) {
     let total = 0;
     for (const [, amount, unit] of duration[1].matchAll(/(\d+)\s*([a-z]+)/gi)) {
@@ -228,6 +233,9 @@ export function usageLimitFromFailure(provider, error, { now = Date.now() } = {}
       const envelope = parseEnvelope(result.stdout);
       if (envelope?.is_error && typeof envelope.result === 'string') texts.push(envelope.result);
       if (typeof result.stderr === 'string') texts.push(tail(result.stderr));
+    } else if (provider === 'antigravity') {
+      texts.push(...antigravityErrorLines(result.stdout));
+      if (typeof result.stderr === 'string') texts.push(tail(result.stderr));
     } else {
       texts.push(...codexErrorLines(`${tail(result.stderr)}\n${tail(result.stdout)}`));
     }
@@ -251,6 +259,25 @@ function parseEnvelope(stdout) {
   } catch {
     return null;
   }
+}
+
+/** Error strings emitted in Antigravity JSON or stream-json result envelopes. */
+function antigravityErrorLines(stdout) {
+  if (typeof stdout !== 'string' || !stdout.trim()) return [];
+  const direct = parseEnvelope(stdout);
+  if (direct) {
+    const envelope = direct.event === 'result' && direct.result && typeof direct.result === 'object' ? direct.result : direct;
+    return envelope.status === 'ERROR' && typeof envelope.error === 'string' ? [envelope.error] : [];
+  }
+  const lines = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith('{')) continue;
+    const event = parseEnvelope(line);
+    const envelope = event?.event === 'result' && event.result && typeof event.result === 'object' ? event.result : event;
+    if (envelope?.status === 'ERROR' && typeof envelope.error === 'string') lines.push(envelope.error);
+  }
+  return lines;
 }
 
 /**

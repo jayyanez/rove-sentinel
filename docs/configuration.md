@@ -30,7 +30,7 @@ reads the same fields from a file outside the repository, named with
 | `clippy` | Opt into executing Cargo Clippy for changed Rust files |
 | `clippyCrates` | Optional folders of the crates Clippy runs in, `.` for the repository root; without it they are found by their `Cargo.toml` |
 | `trustedAuthors` | GitHub logins allowed for automatic same-repository PR review; empty means the repository owner |
-| `providers` | `auto` (default), `both`, `claude`, or `codex`; installed authentication requirements |
+| `providers` | `auto` (default), `both` (at least two authenticated providers), `claude`, `antigravity`, or `codex`; installed authentication requirements |
 | `models` | Optional per-provider `model`, `effort`, `maxEffort` and per-role `roles`; see [models](models.md) |
 | `maxShards` | Most shards one round of a large change may have, 8 to 128; 16 by default. Each 8 more add a wave of reviewers (a few minutes) and read less per reviewer |
 | `lintLanes` | Turn a built-in linter lane off: `{ "ruff": false }`; all six (`shellcheck`, `actionlint`, `gitleaks`, `ruff`, `oxlint`, `hadolint`) are on by default |
@@ -110,7 +110,7 @@ reviewed and installed as any other, and follows [adopting a new setting](#adopt
 ## How a change is reviewed
 
 Risk decides how many reviewers and shards a change gets. A change is high risk when it
-touches the charter or lessons, agent instructions (`AGENTS.md`, `CLAUDE.md`, and
+touches the charter or lessons, agent instructions (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and
 `.agents`, `.claude` or `.grok` skills), Sentinel's own hook, configuration and files,
 CI definitions, migrations, `package.json` or `pnpm-lock.yaml`, a tool's configuration file
 (`*.config.*`, `*.conf.*`, but for prose), or a path naming permissions or capabilities. No other
@@ -217,13 +217,16 @@ follows it.
 
 ## Provider choices and fixed execution limits
 
-At least one of Claude Code or Codex is required. Projects can choose providers,
-models and efforts through the installed configuration; [models](models.md)
-explains validation, live access probes and the defaults. Concurrency, timeouts,
-and convergence budgets remain versioned in `scripts/review-gate/constants.mjs`.
-Arbitrary provider plugins are not public extension points yet. Do not set API keys to work
-around an unsupported account: normal subscription runs scrub inherited API
-credentials, and installed watchers explicitly discard the billing override.
+At least one of Claude Code, Antigravity (`agy`), or Codex is required. Projects
+can choose providers, models and efforts through the installed configuration;
+[models](models.md) explains availability-aware default routing, validation,
+live access probes and the defaults. Concurrency, timeouts, and convergence
+budgets remain versioned in `scripts/review-gate/constants.mjs`. Arbitrary
+provider plugins are not public extension points yet. Do not set API keys to
+work around an unsupported account: normal subscription runs scrub inherited
+API credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `AGY_ADC_AUTH`), and installed
+watchers explicitly discard the billing override.
 
 Several accounts of one CLI are not repository configuration: they are paths
 on one person's machine, declared in a per-user accounts file that the policy

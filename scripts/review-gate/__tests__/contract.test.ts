@@ -36,6 +36,9 @@ describe('standalone package contract', () => {
     expect(text).toContain('A timeout is a note, not a pass');
     // The default Codex model's client floor (1.20.0).
     expect(text).toContain('gpt-6.2-sol, needs Codex CLI 0.170.0 or later');
+    // The Antigravity provider's default model and client floor (1.22.0).
+    expect(text).toContain('gemini-4-neon at high with ceiling xhigh by default');
+    expect(text).toContain('Antigravity CLI (agy) 1.5.22 or later');
   });
 
   it('keeps incomplete claimed fixes in every reviewer scope', async () => {

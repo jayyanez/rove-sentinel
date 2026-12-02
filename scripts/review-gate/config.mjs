@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { normalizeModels } from './modelSettings.mjs';
+import { PROVIDERS, normalizeModels } from './modelSettings.mjs';
 
 export const CONFIG_FILE = '.rove-sentinel.json';
 
@@ -32,8 +32,8 @@ export function normalizeConfig(input = {}) {
   const clippy = input.clippy ?? false;
   if (typeof clippy !== 'boolean') throw new Error('clippy must be a boolean.');
   const trustedAuthors = input.trustedAuthors ?? [];
-  if (input.providers !== undefined && !['auto', 'both', 'claude', 'codex'].includes(input.providers)) {
-    throw new Error('providers must be auto, both, claude, or codex.');
+  if (input.providers !== undefined && !['auto', 'both', ...PROVIDERS].includes(input.providers)) {
+    throw new Error('providers must be auto, both, claude, antigravity, or codex.');
   }
   if (input.p3Mode !== undefined && !['require-disposition', 'informational'].includes(input.p3Mode)) {
     throw new Error('p3Mode must be require-disposition or informational.');

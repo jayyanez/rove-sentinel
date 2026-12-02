@@ -80,9 +80,13 @@ describe('review-gate git inputs', () => {
   it('infers author family only from owned branch prefixes', () => {
     expect(inferAuthor('codex/feature')).toBe('codex');
     expect(inferAuthor('claude/fix')).toBe('claude');
+    expect(inferAuthor('antigravity/review')).toBe('antigravity');
+    expect(inferAuthor('agy/fix')).toBe('antigravity');
+    expect(inferAuthor('gemini/refactor')).toBe('antigravity');
     expect(inferAuthor('grok/review-gate')).toBe('grok');
     expect(inferAuthor('feature/human')).toBe('human');
     expect(inferAuthor('codex/feature', 'claude')).toBe('claude');
+    expect(inferAuthor('claude/feature', 'antigravity')).toBe('antigravity');
     expect(inferAuthor('grok/review-gate', 'codex')).toBe('codex');
     expect(() => inferAuthor('codex/feature', 'cluade')).toThrow('Unknown author override');
   });
