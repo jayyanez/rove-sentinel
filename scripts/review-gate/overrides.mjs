@@ -258,7 +258,7 @@ function validateAndBuildEffective({ providers, models, installedConfig = {}, br
           base.maxEffort = patch.effort;
         } else if (
           patch.model !== undefined
-          && patch.effort === undefined
+          && patch.effort !== 'xhigh'
           && provider === 'claude'
           && /^claude-(?:opus|sonnet)-4-6(?:-|$)/.test(patch.model)
           && base.maxEffort === 'xhigh'

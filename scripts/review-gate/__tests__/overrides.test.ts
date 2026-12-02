@@ -210,6 +210,28 @@ describe('temporary override parsing, validation, and policy guardrails', () => 
       maxEffort: 'high',
     });
 
+    const legacySwitchWithEffort = resolveBranchOverride({
+      cli: { provider: 'claude', model: 'claude-opus-4-6', effort: 'medium' },
+      installedConfig: { providers: 'auto', models: { claude: { model: 'claude-opus-5-5', effort: 'high', maxEffort: 'xhigh' } } },
+      branch: 'feat/test',
+    });
+    expect(profileFor('claude', 'Shard', legacySwitchWithEffort.effectiveConfig)).toMatchObject({
+      model: 'claude-opus-4-6',
+      effort: 'medium',
+      maxEffort: 'high',
+    });
+
+    const legacySwitchWithMax = resolveBranchOverride({
+      cli: { provider: 'claude', model: 'claude-opus-4-6', effort: 'max' },
+      installedConfig: { providers: 'auto', models: { claude: { model: 'claude-opus-5-5', effort: 'high', maxEffort: 'xhigh' } } },
+      branch: 'feat/test',
+    });
+    expect(profileFor('claude', 'Shard', legacySwitchWithMax.effectiveConfig)).toMatchObject({
+      model: 'claude-opus-4-6',
+      effort: 'max',
+      maxEffort: 'max',
+    });
+
     // Rejects unsupported efforts fail-closed.
     expect(() => resolveBranchOverride({
       cli: { provider: 'antigravity', effort: 'max' },
