@@ -1,4 +1,4 @@
-import { antigravityEnvironment, runProcess, subscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
+import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
 import { PROVIDERS, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
@@ -75,7 +75,8 @@ async function authError(provider, { run, repoRoot, env }) {
       && status.response.trim().length > 0;
     const hasNonEmptyQuotas = Array.isArray(status.quotas) && status.quotas.length > 0;
     const hasNonEmptyGroups = Array.isArray(status.groups) && status.groups.length > 0;
-    const hasExplicitLogin = status.loggedIn === true;
+    const hasExplicitLogin = status.loggedIn === true
+      && (status.authMethod === undefined || /^(?:google|oauth)$/i.test(String(status.authMethod)));
     if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
       return 'Antigravity CLI usage status returned an unexpected shape.';
     }
@@ -114,7 +115,7 @@ export async function settleEvery(promises) {
  * that account's variable set: `{ claude: [{ label, signedIn, error? }] }`.
  */
 export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env } = {}) {
-  const safeEnv = subscriptionEnvironment(env);
+  const safeEnv = strictSubscriptionEnvironment(env);
   const result = {};
   await settleEvery(Object.entries(accounts ?? {}).map(async ([provider, list]) => {
     result[provider] = await settleEvery(list.map(async (account) => {
@@ -148,8 +149,7 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
 export async function detectSubscriptions(repoRoot, {
   mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null,
 } = {}) {
-  const safeEnv = subscriptionEnvironment({ ...env, ROVE_REVIEW_ALLOW_API_BILLING: undefined });
-  delete safeEnv.ROVE_REVIEW_ALLOW_API_BILLING;
+  const safeEnv = strictSubscriptionEnvironment(env);
   const wanted = wantedProviders(mode, exclude);
   const refusal = providerHoldRefusal(mode, holds, wanted);
   if (refusal) throw new Error(refusal);

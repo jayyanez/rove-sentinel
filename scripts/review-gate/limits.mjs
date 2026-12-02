@@ -88,7 +88,7 @@ export function sentinelLimits() {
       {
         id: 'provider-fallback',
         limit: '1 restart per review',
-        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude, antigravity or codex an active round that hits a usage limit always fails closed without falling back, and a recorded hold refuses new reviews whenever it leaves the requirement unsatisfied (fewer than two providers for both, or the named provider) until its reset. gate --force tries every provider; status lists the holds.`,
+        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude, antigravity or codex an active round that hits a usage limit never falls back to another provider (configured accounts of that provider still rotate first), and a recorded hold refuses new reviews whenever it leaves the requirement unsatisfied (fewer than two providers for both, or the named provider) until its reset. gate --force tries every provider; status lists the holds.`,
       },
       {
         id: 'local-installation',
@@ -113,12 +113,12 @@ export function sentinelLimits() {
       {
         id: 'codex-client',
         limit: `Codex ${CODEX_MODEL_CLIENTS[codexModel].join('.')}`,
-        text: `The default Codex model, ${codexModel}, needs Codex CLI ${CODEX_MODEL_CLIENTS[codexModel].join('.')} or later (gpt-6.1-sol, the default before 1.20.0, needs ${CODEX_MODEL_CLIENTS['gpt-6.1-sol'].join('.')}). A review, or doctor, that selects Codex with an older client refuses before any model work and names the version; Sentinel never picks another model. Update Codex, or pin a model it supports in the project's models.`,
+        text: `The default Codex model, ${codexModel}, needs Codex CLI ${CODEX_MODEL_CLIENTS[codexModel].join('.')} or later (gpt-6.1-sol, the default before 1.20.0, needs ${CODEX_MODEL_CLIENTS['gpt-6.1-sol'].join('.')}). Under auto or both, an older Codex CLI is filtered out with its version error recorded when the remaining compatible providers still satisfy the requirement; otherwise the review or doctor refuses before any model work and names the version. Sentinel never picks another model. Update Codex, or pin a model it supports in the project's models.`,
       },
       {
         id: 'antigravity-client',
         limit: `Antigravity ${ANTIGRAVITY_MIN_CLIENT.join('.')}`,
-        text: `The Antigravity provider (${antigravityModel} at high with ceiling xhigh by default) needs Antigravity CLI (agy) ${ANTIGRAVITY_MIN_CLIENT.join('.')} or later, authenticated through a signed-in Google account (API keys are scrubbed and rejected by agy usage --json). When agy is installed and authenticated, Claude-authored and human-authored reviews default to Antigravity instead of Codex unless models.codex is explicitly configured without models.antigravity (or providers selects codex).`,
+        text: `The Antigravity provider (${antigravityModel} at high with ceiling xhigh by default) needs Antigravity CLI (agy) ${ANTIGRAVITY_MIN_CLIENT.join('.')} or later, authenticated through a signed-in Google account (API keys are scrubbed and rejected by agy usage --json). Under auto or both, an older agy CLI is filtered out with its version error recorded when the remaining compatible providers still satisfy the requirement; otherwise the review or doctor refuses before model work. When agy is installed and authenticated, Claude-authored and human-authored reviews default to Antigravity instead of Codex unless models.codex is explicitly configured without models.antigravity (or providers selects codex).`,
       },
     ],
     superseded: [

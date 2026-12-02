@@ -12,7 +12,7 @@ import {
   parseClaudeOutput,
   readBoundedJson,
 } from './providers.mjs';
-import { antigravityEnvironment, runProcess, subscriptionEnvironment } from './process.mjs';
+import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment } from './process.mjs';
 import { removeTreeWithRetries } from './cleanup.mjs';
 
 /** Explicit paid probe: subscription authentication alone does not prove model access. */
@@ -25,8 +25,7 @@ export async function checkModels(repoRoot, { config = {}, selected, runner = ru
     const schemaPath = path.join(directory, 'check.schema.json');
     await writeFile(schemaPath, JSON.stringify(schema), 'utf8');
     const settingsPath = path.join(directory, 'agy-settings.json');
-    const env = subscriptionEnvironment({ ...process.env, ROVE_REVIEW_ALLOW_API_BILLING: undefined });
-    delete env.ROVE_REVIEW_ALLOW_API_BILLING;
+    const env = strictSubscriptionEnvironment(process.env);
     const agyEnv = antigravityEnvironment(env);
     for (const provider of selected) {
       if (provider === 'antigravity') {

@@ -37,7 +37,7 @@ import {
   shardLens,
   shardPrompt,
 } from '../providers.mjs';
-import { antigravityEnvironment, subscriptionEnvironment } from '../process.mjs';
+import { antigravityEnvironment, strictSubscriptionEnvironment, subscriptionEnvironment } from '../process.mjs';
 import { isProviderUsageLimit } from '../usageLimits.mjs';
 
 describe('subscription-backed provider adapters', () => {
@@ -756,6 +756,14 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
       Safe: 'kept',
     }, { platform: 'win32' });
     expect(mixedBilling).toEqual({ Safe: 'kept' });
+
+    const strictMixed = strictSubscriptionEnvironment({
+      Rove_Review_Allow_Api_Billing: '1',
+      Anthropic_Api_Key: 'a',
+      Gemini_Api_Key: 'g',
+      Safe: 'kept',
+    }, { platform: 'win32' });
+    expect(strictMixed).toEqual({ Safe: 'kept' });
   });
 
   it('builds headless stream-json and one-shot json CLI invocations', () => {

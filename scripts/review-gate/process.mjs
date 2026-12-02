@@ -212,6 +212,12 @@ export function subscriptionEnvironment(source = process.env, { platform = proce
   return env;
 }
 
+/** Subscription environment that always strips API billing opt-in (case-insensitively on Windows). */
+export function strictSubscriptionEnvironment(source = process.env, { platform = process.platform } = {}) {
+  const env = deleteEnvKeys({ ...source }, ['ROVE_REVIEW_ALLOW_API_BILLING'], { platform });
+  return subscriptionEnvironment(env, { platform });
+}
+
 const ANTIGRAVITY_NESTED_ENV_VARS = [
   'ANTIGRAVITY_AGENT',
   'ANTIGRAVITY_AGENTAPI_EXE',

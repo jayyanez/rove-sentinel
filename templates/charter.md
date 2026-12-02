@@ -59,7 +59,8 @@ unavailable; Antigravity-authored work (`antigravity/`, `agy/`, `gemini/`) and
 Codex-authored work lead with Claude, falling back to the remaining opposing
 provider when Claude is unavailable. Human-authored work uses risk-based
 routing (pairing Claude and Antigravity by default, or Claude and Codex when
-Antigravity is unavailable or `models.codex` is explicitly configured), and
+Antigravity is unavailable or `models.codex` is explicitly configured without
+`models.antigravity`), and
 low-risk reviews also leverage cross-model coverage when multiple providers are
 available. Existing Grok-authored branches (`grok/`) prefer Claude, falling back
 to another available provider; Grok is an author label, not an implemented

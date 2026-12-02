@@ -62,8 +62,8 @@ Sentinel keeps separate review contexts and records the reduced model diversity.
 Defaults are Claude Opus 5.5, Gemini 4 Neon (via Antigravity), and GPT-6.2 Sol
 at high effort; when Antigravity is installed and signed in, Claude-authored
 changes default to Antigravity instead of Codex unless `models.codex` is
-explicitly configured. Users can change models, efforts and provider
-requirements in [configuration](docs/models.md).
+explicitly configured without `models.antigravity`. Users can change models,
+efforts and provider requirements in [configuration](docs/models.md).
 Sentinel does not include subscriptions or provider binaries. Source context is
 sent through your CLIs to their AI providers; local orchestration is not offline
 inference. Read the [trust boundaries](docs/security.md).

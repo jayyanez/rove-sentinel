@@ -146,7 +146,7 @@ without `models.antigravity`), else Codex; Antigravity-authored (`antigravity/`,
 `agy/`, `gemini/`) and Codex-authored work lead with Claude, else the remaining
 opposing provider. Human changes use risk-based routing (pairing Claude and
 Antigravity by default, or Claude and Codex when Antigravity is unavailable or
-`models.codex` is configured). The inherited `grok/` author label prefers
+`models.codex` is explicitly configured without `models.antigravity`). The inherited `grok/` author label prefers
 Claude; there is no Grok provider. A single authenticated provider preserves
 role counts and fresh contexts while the report records reduced model diversity.
 Installed model/effort settings and bounded escalation are described in

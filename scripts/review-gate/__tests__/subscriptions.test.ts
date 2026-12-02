@@ -73,6 +73,7 @@ describe('available subscription providers', () => {
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"SUCCESS"}'), env })).rejects.toThrow(/unexpected shape/);
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"quotas":[]}'), env })).rejects.toThrow(/unexpected shape/);
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"PENDING"}'), env })).rejects.toThrow(/status PENDING/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"loggedIn":true,"authMethod":"custom"}'), env })).rejects.toThrow(/unexpected shape/);
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"ERROR","error":"Please sign in"}'), env })).rejects.toThrow(/Please sign in/);
     await expect(detectSubscriptions('repo', {
       run: probe(['antigravity'], '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[]}]}}}'),
