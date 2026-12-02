@@ -185,6 +185,44 @@ export function subscriptionEnvironment(source = process.env) {
   return env;
 }
 
+const ANTIGRAVITY_NESTED_ENV_VARS = [
+  'ANTIGRAVITY_AGENT',
+  'ANTIGRAVITY_AGENTAPI_EXE',
+  'ANTIGRAVITY_APP_DATA_DIR',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'ANTIGRAVITY_CSRF_TOKEN',
+  'ANTIGRAVITY_LS_ADDRESS',
+  'ANTIGRAVITY_LS_VERSION',
+  'ANTIGRAVITY_SOURCE_METADATA',
+  'ANTIGRAVITY_TRAJECTORY_ID',
+  'AGY_ACP_FORCE_FILE_STORAGE',
+];
+const SYNTHETIC_SSH_CONNECTION = /^127\.0\.0\.1\s+0\s+127\.0\.0\.1\s+0$/;
+
+/**
+ * Isolated environment for Antigravity CLI (`agy`) subprocesses.
+ * Strips inherited parent Antigravity/ACP session variables (and `GEMINI_HOME`
+ * when injected by a parent harness) so Sentinel's reviewer never attaches to
+ * a calling agent's isolated session. Also clears `SSH_CONNECTION`/`SSH_CLIENT`/
+ * `SSH_TTY` on Windows, inside a nested Antigravity harness, or when a synthetic
+ * loopback `SSH_CONNECTION` (`127.0.0.1 0 127.0.0.1 0`) is present: `agy`
+ * otherwise skips the OS keyring (Windows Credential Manager) and fails with
+ * "Please sign in" even though the user is signed in locally.
+ */
+export function antigravityEnvironment(source = process.env, { platform = process.platform } = {}) {
+  const env = subscriptionEnvironment(source);
+  const nestedHarness = ANTIGRAVITY_NESTED_ENV_VARS.some((key) => Boolean(env[key]));
+  for (const key of ANTIGRAVITY_NESTED_ENV_VARS) delete env[key];
+  if (nestedHarness) delete env.GEMINI_HOME;
+  if (platform === 'win32' || nestedHarness || SYNTHETIC_SSH_CONNECTION.test(String(env.SSH_CONNECTION ?? '').trim())) {
+    delete env.SSH_CONNECTION;
+    delete env.SSH_CLIENT;
+    delete env.SSH_TTY;
+  }
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  return env;
+}
+
 /**
  * The environment for an npm or npx command Sentinel starts, without what an
  * npm that started Sentinel left in it: npm passes its whole configuration to

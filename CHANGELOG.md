@@ -15,10 +15,14 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   `--sandbox`, `--disable-slash-commands`, and `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Passes a
   per-session read-only `--settings` file that denies file writes, shell commands, web access,
   and MCP tools, disables API-key provider routing and credit overages, and grants read access
-  to the detached review checkout through `permissions.allow` rather than `--add-dir` so
-  untrusted repository hooks, MCP servers, rules, or skills are never loaded. Scrubs inherited
-  `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH` alongside
-  Anthropic and OpenAI API keys across reviewer processes, daemons, and watcher wrappers.
+  to the canonicalized (`realpath`) detached review checkout and context directory through
+  `permissions.allow` rather than `--add-dir` so untrusted repository hooks, MCP servers,
+  rules, or skills are never loaded. Scrubs inherited `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+  `GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH` alongside Anthropic and OpenAI API keys across
+  reviewer processes, daemons, and watcher wrappers, and isolates `agy` subprocesses from
+  parent Antigravity/ACP session variables and synthetic/Windows `SSH_*` variables so local
+  Windows Credential Manager authentication works consistently inside embedded agent shells,
+  Windows SSH sessions, and the scheduled watcher.
 - **Google-account authentication and version checks.** Probes `agy --version` (enforcing
   `1.5.22+` when Antigravity is selected) and `agy usage --json` (accepting only signed-in
   Google accounts and rejecting signed-out or API-key-only sessions). Recognizes Antigravity

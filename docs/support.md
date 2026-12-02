@@ -6,7 +6,7 @@
 | macOS | Apple silicon, as a second computer: LaunchAgent, watcher, gate and hook qualified on 1.15.0; automatic engine updates remain Windows only |
 | Linux | Portable core exists; no supported scheduler integration or live qualification |
 | Local installation (`install --local`) | Qualified live on Windows on 1.19.0; on macOS only its deterministic tests run |
-| Review providers | Claude Code, Antigravity (`agy`), and/or Codex, subscription-authenticated; project-selected models/efforts (Antigravity CLI has deterministic test coverage on 1.22.0; live qualification against a signed-in Google account is pending) |
+| Review providers | Claude Code, Antigravity (`agy`), and/or Codex, subscription-authenticated; project-selected models/efforts (Antigravity CLI `1.5.22` qualified live on Windows with `gemini-4-neon` on 1.22.0; macOS/Linux live qualification pending) |
 | Windows launchers | Native `claude.exe`, `agy.exe`, and `codex.exe`; shell-only wrappers are not supported |
 | Git host | Local Git; automatic PR comments for github.com |
 | Branch convention | `origin/main` by default; explicit base supported for direct review |

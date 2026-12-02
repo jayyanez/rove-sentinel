@@ -37,7 +37,7 @@ import {
   shardLens,
   shardPrompt,
 } from '../providers.mjs';
-import { subscriptionEnvironment } from '../process.mjs';
+import { antigravityEnvironment, subscriptionEnvironment } from '../process.mjs';
 import { isProviderUsageLimit } from '../usageLimits.mjs';
 
 describe('subscription-backed provider adapters', () => {
@@ -663,8 +663,8 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
     expect(() => antigravityPermissionPath('')).toThrow(/cannot be represented safely/);
 
     const settings = buildAntigravitySettings({
-      checkout: String.raw`C:\repo\worktree`,
-      contextDirectory: String.raw`C:\tmp\rove-review-context-abc`,
+      checkout: [String.raw`C:\repo\worktree`, String.raw`C:\repo\worktree`],
+      contextDirectory: [String.raw`C:\tmp\rove-review-context-abc`, String.raw`C:\canonical\rove-review-context-abc`],
     });
     expect(settings).toEqual({
       agentMode: '',
@@ -678,17 +678,67 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
         allow: [
           'read_file(C:/repo/worktree)',
           'read_file(C:/tmp/rove-review-context-abc)',
+          'read_file(C:/canonical/rove-review-context-abc)',
         ],
         deny: [
           'write_file(*)',
           'command(*)',
-          'unsandboxed(*)',
           'read_url(*)',
           'execute_url(*)',
           'mcp(*)',
         ],
       },
     });
+  });
+
+  it('isolates Antigravity subprocess env from parent harness and synthetic/Windows SSH variables', () => {
+    const nested = antigravityEnvironment({
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_APP_DATA_DIR: '/isolated/app-data',
+      ANTIGRAVITY_LS_ADDRESS: 'localhost:60000',
+      ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf',
+      AGY_ACP_FORCE_FILE_STORAGE: '1',
+      GEMINI_HOME: '/isolated/gemini-home',
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+      SSH_CLIENT: '127.0.0.1 0 22',
+      SSH_TTY: '/dev/pts/0',
+      GEMINI_API_KEY: 'api-key',
+      ANTIGRAVITY_DISABLE_EMBEDDED_RIPGREP: '1',
+      SAFE: 'kept',
+    }, { platform: 'linux' });
+    expect(nested).toEqual({
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      ANTIGRAVITY_DISABLE_EMBEDDED_RIPGREP: '1',
+      SAFE: 'kept',
+    });
+
+    // Real SSH on POSIX outside a nested Antigravity harness is preserved so
+    // headless Linux/macOS SSH sessions keep their remote OAuth/file behavior.
+    const posixSsh = antigravityEnvironment({
+      SSH_CONNECTION: '203.0.113.10 54321 203.0.113.20 22',
+      SSH_CLIENT: '203.0.113.10 54321 22',
+      GEMINI_HOME: '/custom/gemini-home',
+    }, { platform: 'darwin' });
+    expect(posixSsh.SSH_CONNECTION).toBe('203.0.113.10 54321 203.0.113.20 22');
+    expect(posixSsh.SSH_CLIENT).toBe('203.0.113.10 54321 22');
+    expect(posixSsh.GEMINI_HOME).toBe('/custom/gemini-home');
+
+    // Synthetic loopback SSH_CONNECTION is always stripped even without ANTIGRAVITY_*.
+    const syntheticSsh = antigravityEnvironment({
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+    }, { platform: 'linux' });
+    expect(syntheticSsh.SSH_CONNECTION).toBeUndefined();
+
+    // Windows always strips SSH_* so `agy` reads Windows Credential Manager
+    // consistently across local terminals, SSH sessions, and the watcher.
+    const windowsSsh = antigravityEnvironment({
+      SSH_CONNECTION: '203.0.113.10 54321 203.0.113.20 22',
+      SSH_CLIENT: '203.0.113.10 54321 22',
+      SSH_TTY: '/dev/pts/0',
+    }, { platform: 'win32' });
+    expect(windowsSsh.SSH_CONNECTION).toBeUndefined();
+    expect(windowsSsh.SSH_CLIENT).toBeUndefined();
+    expect(windowsSsh.SSH_TTY).toBeUndefined();
   });
 
   it('builds headless stream-json and one-shot json CLI invocations', () => {

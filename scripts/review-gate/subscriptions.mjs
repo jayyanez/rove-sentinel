@@ -1,4 +1,4 @@
-import { runProcess, subscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
+import { antigravityEnvironment, runProcess, subscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
 import { PROVIDERS, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
@@ -38,7 +38,7 @@ async function authError(provider, { run, repoRoot, env }) {
     : provider === 'antigravity'
       ? ['usage', '--json']
       : ['login', 'status'];
-  const probeEnv = provider === 'antigravity' ? { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : env;
+  const probeEnv = provider === 'antigravity' ? antigravityEnvironment(env) : env;
   const auth = await run(command, args, { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
   if (provider === 'antigravity') {
     const combined = `${auth.stdout || ''}\n${auth.stderr || ''}`;
@@ -143,7 +143,7 @@ export async function detectSubscriptions(repoRoot, {
   const accountStatus = {};
   const probe = async (provider) => {
     try {
-      const probeEnv = provider === 'antigravity' ? { ...safeEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : safeEnv;
+      const probeEnv = provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv;
       const version = await run(providerCommand(provider), ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);
       const list = accounts?.[provider];

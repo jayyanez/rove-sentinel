@@ -12,7 +12,7 @@ import {
   SCOUT_SCHEMA,
 } from './constants.mjs';
 import { matchingPathRules } from './config.mjs';
-import { processTreeCleanupFailureCode, runProcess } from './process.mjs';
+import { antigravityEnvironment, processTreeCleanupFailureCode, runProcess } from './process.mjs';
 import { providerEnvironment } from './accounts.mjs';
 import { markProviderFailure, usageLimitFromFailure } from './usageLimits.mjs';
 import { sliceReferenceMapForShard } from './refmap.mjs';
@@ -408,7 +408,11 @@ export function antigravityPermissionPath(directory) {
  * untrusted workspace hooks, MCP servers, rules, or skills from the diff.
  */
 export function buildAntigravitySettings({ checkout, contextDirectory }) {
-  const allow = [...new Set([checkout, contextDirectory].filter(Boolean).map((dir) => `read_file(${antigravityPermissionPath(dir)})`))];
+  const dirs = [
+    ...(Array.isArray(checkout) ? checkout : [checkout]),
+    ...(Array.isArray(contextDirectory) ? contextDirectory : [contextDirectory]),
+  ].filter(Boolean);
+  const allow = [...new Set(dirs.map((dir) => `read_file(${antigravityPermissionPath(dir)})`))];
   return {
     agentMode: '',
     toolPermission: 'request-review',
@@ -422,7 +426,6 @@ export function buildAntigravitySettings({ checkout, contextDirectory }) {
       deny: [
         'write_file(*)',
         'command(*)',
-        'unsandboxed(*)',
         'read_url(*)',
         'execute_url(*)',
         'mcp(*)',
@@ -1168,20 +1171,29 @@ No further escalation, tool allowance, or candidate allowance is available.`;
   return second;
 }
 
+async function resolveAntigravityDirectories(directory) {
+  if (!directory) return [];
+  // Resolve Windows 8.3 short paths (e.g. TMPDIR) and POSIX symlinks (/var ->
+  // /private/var) so `agy`'s canonical path check matches `read_file(...)`.
+  const resolved = await realpath(directory).catch(() => directory);
+  return resolved === directory ? [directory] : [directory, resolved];
+}
+
 async function runAntigravityJsonOnce({
   checkout, bundle, schema, schemaPath, prompt, profile, timeoutMs, runner,
 }) {
-  const env = {
-    ...providerEnvironment('antigravity', null),
-    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
-  };
+  const env = antigravityEnvironment(providerEnvironment('antigravity', null));
   let resolvedSchemaPath = schemaPath;
   if (!resolvedSchemaPath) {
     resolvedSchemaPath = path.join(bundle.directory, `agy-schema-${randomUUID()}.json`);
     await writeFile(resolvedSchemaPath, `${JSON.stringify(schema, null, 2)}\n`, 'utf8');
   }
+  const [checkoutDirs, contextDirs] = await Promise.all([
+    resolveAntigravityDirectories(checkout),
+    resolveAntigravityDirectories(bundle.directory),
+  ]);
   const settingsPath = path.join(bundle.directory, `agy-settings-${randomUUID()}.json`);
-  const settings = buildAntigravitySettings({ checkout, contextDirectory: bundle.directory });
+  const settings = buildAntigravitySettings({ checkout: checkoutDirs, contextDirectory: contextDirs });
   await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
   let completed = null;
   try {

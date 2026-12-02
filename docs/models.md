@@ -348,9 +348,9 @@ Antigravity (`gemini-4-neon` at `high` with ceiling `xhigh`) needs Antigravity
 CLI (`agy`) 1.5.22 or later (which added `agy usage --json`), signed in with
 your Google account via `agy`. Inherited `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
 `GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH` variables are scrubbed on normal
-runs, and `agy usage --json` rejects API-key-only sessions. Live qualification
-against a signed-in Antigravity CLI is recorded in
-[validation](validation.md).
+runs, and `agy usage --json` rejects API-key-only sessions. Default Gemini 4
+Neon was qualified on Windows with Antigravity CLI 1.5.22 at both `high` and
+`xhigh` effort levels; details are in [validation](validation.md).
 
 Read the providers' current documentation for their model lists and controls:
 [OpenAI model selection](https://learn.chatgpt.com/docs/models),

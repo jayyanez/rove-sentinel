@@ -7,8 +7,11 @@ sandbox behavior, and account permissions remain part of the trust boundary.
 For Antigravity, Sentinel passes a per-session read-only `--settings` file
 (denying file writes, shell commands, web requests, and MCP tools, disabling
 slash commands and API-key/credit overage routing, and setting
-`AGY_CLI_DISABLE_AUTO_UPDATE=true`) and grants read access to the detached
-review checkout via `permissions.allow` rather than `--add-dir` so untrusted
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`), strips inherited parent Antigravity/ACP
+session variables (and `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` on Windows or in
+nested harnesses so `agy` reads the user's native OS keyring consistently), and
+grants read access to the canonicalized detached review checkout and context
+directory via `permissions.allow` rather than `--add-dir` so untrusted
 repository hooks, MCP configs, rules, or skills inside the reviewed branch are
 not loaded.
 

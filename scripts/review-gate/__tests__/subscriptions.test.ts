@@ -87,4 +87,34 @@ describe('available subscription providers', () => {
     const run = vi.fn(async () => { throw error; });
     await expect(detectSubscriptions('repo', { run, env })).rejects.toBe(error);
   });
+  it('strips nested Antigravity harness and synthetic SSH env vars when probing agy', async () => {
+    const seen: Array<Record<string, string | undefined>> = [];
+    const run = vi.fn(async (command, args, options) => {
+      if (command !== 'agy') throw new Error('ENOENT');
+      seen.push(options.env);
+      if (args[0] === '--version') return { code: 0, stdout: '1.5.22', stderr: '' };
+      return { code: 0, stdout: '{"status":"SUCCESS"}', stderr: '' };
+    });
+    const nestedEnv = {
+      ...env,
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_APP_DATA_DIR: '/isolated/app-data',
+      AGY_ACP_FORCE_FILE_STORAGE: '1',
+      GEMINI_HOME: '/isolated/gemini-home',
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+      SSH_CLIENT: '127.0.0.1 0 22',
+    };
+    const result = await detectSubscriptions('repo', { mode: 'antigravity', run, env: nestedEnv });
+    expect(result.selected).toEqual(['antigravity']);
+    expect(seen).toHaveLength(2);
+    for (const callEnv of seen) {
+      expect(callEnv.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
+      expect(callEnv.ANTIGRAVITY_AGENT).toBeUndefined();
+      expect(callEnv.ANTIGRAVITY_APP_DATA_DIR).toBeUndefined();
+      expect(callEnv.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+      expect(callEnv.GEMINI_HOME).toBeUndefined();
+      expect(callEnv.SSH_CONNECTION).toBeUndefined();
+      expect(callEnv.SSH_CLIENT).toBeUndefined();
+    }
+  });
 });

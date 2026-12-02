@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { profileFor, providerCommand, providerProfiles } from './modelSettings.mjs';
@@ -12,7 +12,7 @@ import {
   parseClaudeOutput,
   readBoundedJson,
 } from './providers.mjs';
-import { runProcess, subscriptionEnvironment } from './process.mjs';
+import { antigravityEnvironment, runProcess, subscriptionEnvironment } from './process.mjs';
 import { removeTreeWithRetries } from './cleanup.mjs';
 
 /** Explicit paid probe: subscription authentication alone does not prove model access. */
@@ -27,9 +27,12 @@ export async function checkModels(repoRoot, { config = {}, selected, runner = ru
     const settingsPath = path.join(directory, 'agy-settings.json');
     const env = subscriptionEnvironment({ ...process.env, ROVE_REVIEW_ALLOW_API_BILLING: undefined });
     delete env.ROVE_REVIEW_ALLOW_API_BILLING;
+    const agyEnv = antigravityEnvironment(env);
     for (const provider of selected) {
       if (provider === 'antigravity') {
-        await writeFile(settingsPath, `${JSON.stringify(buildAntigravitySettings({ checkout: directory, contextDirectory: directory }), null, 2)}\n`, 'utf8');
+        const resolvedDir = await realpath(directory).catch(() => directory);
+        const dirs = resolvedDir === directory ? [directory] : [directory, resolvedDir];
+        await writeFile(settingsPath, `${JSON.stringify(buildAntigravitySettings({ checkout: dirs, contextDirectory: dirs }), null, 2)}\n`, 'utf8');
       }
       // Every model and effort any role can request (1.13.0: roles may differ).
       const probes = new Map();
@@ -52,7 +55,7 @@ export async function checkModels(repoRoot, { config = {}, selected, runner = ru
         const runOptions = provider === 'antigravity'
           ? {
             cwd: directory,
-            env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+            env: agyEnv,
             input: antigravityStreamInput(prompt),
             timeoutMs: 60_000,
           }
