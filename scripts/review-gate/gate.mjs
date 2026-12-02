@@ -48,7 +48,7 @@ import {
   resetProviderCleanupLatch,
 } from './process.mjs';
 import { detectSubscriptions, providerHoldRefusal } from './subscriptions.mjs';
-import { PROVIDERS, modelSettings, selectProviders, validateModelClients } from './modelSettings.mjs';
+import { PROVIDERS, modelSettings, prefersCodexPeer, selectProviders, validateModelClients } from './modelSettings.mjs';
 import {
   USAGE_LIMIT_HALT_CODE,
   clearProviderHolds,
@@ -1899,7 +1899,7 @@ async function runGateWithLease({
   // recorded label name the wrong account: refused before any provider work.
   // Only a provider the requirement lets this review use: a codex
   // requirement never runs Claude, whatever its accounts or token.
-  const usableProviders = providerMode === 'claude' || providerMode === 'codex' ? [providerMode] : PROVIDERS;
+  const usableProviders = PROVIDERS.includes(providerMode) ? [providerMode] : PROVIDERS;
   for (const provider of accountProviders.filter((candidate) => usableProviders.includes(candidate))) {
     const refusal = accountOverrideRefusal(provider, process.env);
     if (refusal) throw new Error(refusal);
@@ -1935,7 +1935,7 @@ async function runGateWithLease({
   } else if (dryRun || availableProviders !== undefined || reviewer !== runReviewer) {
     const candidates = (availableProviders ?? PROVIDERS).filter((provider) => !dropped.includes(provider)
       && (!accountProviders.includes(provider) || accountCandidates(provider).length));
-    const refusal = providerHoldRefusal(providerMode, usageLimits, providerMode === 'auto' ? candidates : undefined);
+    const refusal = providerHoldRefusal(providerMode, usageLimits, providerMode === 'auto' || providerMode === 'both' ? candidates : undefined);
     if (refusal) throw new Error(refusal);
     const held = heldProviders(providerMode, candidates, usageLimits);
     selectedProviders = selectProviders(providerMode, candidates.filter((provider) => !held.includes(provider)));
@@ -1948,7 +1948,13 @@ async function runGateWithLease({
     });
     selectedProviders = subscriptions.selected;
   }
-  if (subscriptions) validateModelClients(reviewPolicy.config, subscriptions);
+  if (subscriptions) {
+    const before = [...subscriptions.selected];
+    selectedProviders = validateModelClients(reviewPolicy.config, subscriptions);
+    for (const provider of before.filter((candidate) => !selectedProviders.includes(candidate))) {
+      progress(`Skipping incompatible ${provider} CLI: ${subscriptions.availability[provider]?.error || 'unsupported client version'}`);
+    }
+  }
   // One account per selected provider that has accounts: the best ranked of
   // those signed in. The rest are the restart's alternatives.
   const accountSelection = {};
@@ -1985,10 +1991,11 @@ async function runGateWithLease({
       accountFallbacks: switches.map((entry) => ({ ...entry, to: entry.to ?? accountSelection[entry.provider]?.label ?? null })),
     } : {}),
   };
-  // Nothing about the provider set is silent: a provider `auto` left out
-  // for a hold, at the start or by the restart, is named in the report and
-  // the attestation with the reason and its retry time.
-  const limitedOut = providerMode === 'auto' && risk.level !== 'skip'
+  // Nothing about the provider set is silent: a provider left out for a hold
+  // (under `auto`, or under `both` when at least two unheld providers remain),
+  // at the start or by a restart, is named in the report and attestation with
+  // the reason and its retry time.
+  const limitedOut = (providerMode === 'auto' || providerMode === 'both') && risk.level !== 'skip'
     ? PROVIDERS.filter((provider) => usageLimits[provider] && !selectedProviders.includes(provider)
       && (availableProviders === undefined || availableProviders.includes(provider)))
     : [];
@@ -2095,7 +2102,8 @@ async function runGateWithLease({
     }), failures);
   };
   const providerExecutions = [];
-  const basePlan = reviewPlan(risk.level, author, { followUp, providers: selectedProviders });
+  const preferCodex = prefersCodexPeer(reviewPolicy.config);
+  const basePlan = reviewPlan(risk.level, author, { followUp, providers: selectedProviders, preferCodex });
   // A change past ~830 KB gets more shards than one wave (1.14.0), up to the
   // project's maxShards; the shards of a smaller change are unchanged.
   const plan = basePlan.maxShards
@@ -2567,7 +2575,9 @@ async function runGateWithLease({
     // spot lets a bug through on small or critical code changes.
     let secondaryShardProviders = [];
     let secondaryShardPromise = Promise.resolve([]);
-    const dualPassProviders = author === 'grok' ? [...new Set(plan.reviewers)] : [...new Set(selectedProviders)];
+    const preferredOrder = preferCodex ? ['claude', 'codex', 'antigravity'] : ['claude', 'antigravity', 'codex'];
+    const orderedSelected = preferredOrder.filter((provider) => selectedProviders.includes(provider));
+    const dualPassProviders = author === 'grok' ? [...new Set(plan.reviewers)] : orderedSelected;
     if (dualPass && round === 'full' && dualPassProviders.length > 1 && shards.length > 0 && !providerFallback) {
       const targetShards = risk.level === 'low' && shards.length === 1
         ? [shards[0]]

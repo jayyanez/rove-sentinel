@@ -1,5 +1,68 @@
 # Standalone validation record
 
+## 1.22.0 Antigravity CLI provider and availability-aware default routing — 2026-12-02
+
+Deterministic tests cover:
+
+- **Antigravity CLI adapter (`providers.test.ts`, `modelCheck.test.ts`):** per-session read-only
+  `--settings` generation (`agentMode: ""`, `toolPermission: "request-review"`,
+  `allowNonWorkspaceAccess: false`, `enableTerminalSandbox: true`, `disableSlashCommands: true`,
+  `modelProvider: ""`, `useG1Credits: false`, `permissions.allow` scoped to `read_file(...)` on
+  the detached checkout and review context directory (canonicalized via `realpath` so Windows
+  8.3 short temp paths and POSIX symlinks match) without `--add-dir`, and explicit deny rules
+  for `write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)`, and `mcp(*)`); path
+  normalization and refusal of unsafe permission paths; `antigravityEnvironment` isolating
+  `agy` subprocesses from inherited parent Antigravity/ACP session variables, nested
+  `GEMINI_HOME`, and Windows or synthetic loopback `SSH_*` variables while preserving real
+  POSIX SSH environments; headless `stream-json`
+  and one-shot `-p` argument builders; `antigravityStreamInput`; `parseAntigravityOutput` for
+  direct JSON and NDJSON `stream-json` result envelopes (`structured_output`, `response`, `ERROR`,
+  `finished_reason`, empty/malformed output); effort escalation (`high` -> `xhigh`) and execution
+  across `runReviewer`, `runShardReviewer`, `runScout`, `runHypothesisReviewer`,
+  `runIntegrationReviewer`, and `runCoordinator` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and
+  scrubbed API-key environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+  `GOOGLE_GEMINI_BASE_URL`, `AGY_ADC_AUTH`); `checkModels` probing `gemini-4-neon` at `high` and
+  `xhigh` via `agy` and removing its temporary probe directory.
+- **Availability, client floor, and quota fallback (`modelSettings.test.ts`,
+  `subscriptions.test.ts`, `usageLimits.test.ts`, `usageLimitFallback.test.ts`):** `antigravity`
+  defaults (`gemini-4-neon`, `high`, ceiling `xhigh`), effort validation (rejecting `none`,
+  `minimal`, and `max` on `gemini-4-neon`), `providers: "antigravity"`, `providers: "both"`
+  requiring at least two authenticated providers, `agy --version` client floor (`1.5.22+`),
+  `agy usage --json` authentication probing (accepting signed-in Google accounts and rejecting
+  signed-out or API-key-only sessions), Antigravity quota exhaustion detection and
+  `resets in <duration>` parsing, and `runGate` three-provider quota fallback from Antigravity to
+  Codex while preserving `multiple-providers` diversity.
+- **Availability-aware routing and author inference (`risk.test.ts`, `git.test.ts`,
+  `usageLimitFallback.test.ts`, `contract.test.ts`):** `inferAuthor` for `antigravity/`, `agy/`,
+  and `gemini/` prefixes plus `--author antigravity`; `reviewPlan` preferring Antigravity for
+  Claude-authored and human-authored changes when installed and authenticated, falling back to
+  Codex when Antigravity is unavailable or `models.codex` is explicitly configured without
+  `models.antigravity`, and preferring Claude (then the remaining opposing provider) for
+  Antigravity-authored and Codex-authored changes; `limits` and charter version parity.
+
+1,205 deterministic tests passed in 42 files on Windows on the development host, and
+`pnpm verify:package` passed (`rove-sentinel@1.22.0`).
+
+Live on Windows against authenticated Antigravity CLI `1.5.22` (signed in via Windows Credential
+Manager), Claude Code `2.1.333`, and Codex CLI `0.172.0`:
+
+- `doctor --project-config` detected all three providers (`claude`, `antigravity`, `codex`) and
+  resolved default `gemini-4-neon` (`high`/`xhigh`) even when run from an embedded agent shell
+  carrying `SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0` and parent `ANTIGRAVITY_*` / `GEMINI_HOME`
+  variables (which previously caused `agy` to bypass Windows Credential Manager and fail with
+  `Please sign in`).
+- `checkModels` passed live probes for `antigravity` (`gemini-4-neon`) at both `high` and
+  `xhigh` effort levels and cleaned up its temporary probe directory.
+- A live isolated synthetic `runGate` review (`providers: "antigravity"`, `author: "claude"`,
+  detached worktree in Windows temp storage) caught and blocked a seeded `applyDiscount`
+  sign-inversion defect (`status: "fail"`, `P1`, `disposition: "verified"`), completing both the
+  `Shard` and fresh `Coordinator` stages on `gemini-4-neon` at `high` effort after adding
+  `realpath` canonicalization for Windows 8.3 short temp paths in `permissions.allow`.
+
+Not yet run live: macOS/Linux Antigravity CLI qualification, a live multi-provider `auto` round
+mixing Claude + Antigravity, live Antigravity quota-exhaustion fallback, and the incumbent-engine
+self-review of the final branch commit before push.
+
 ## 1.21.3 a lane finding keeps its identity when it quotes the review checkout — 2026-11-28
 
 Deterministic tests, each failing without its fix. `lint.test.ts` builds a matcher only for

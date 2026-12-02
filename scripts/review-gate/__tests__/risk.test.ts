@@ -44,6 +44,7 @@ describe('shared review risk routing', () => {
       'docs/review-gate-recall-ledger.md',
       'AGENTS.md',
       'CLAUDE.md',
+      'GEMINI.md',
       '.agents/skills/rove-review/SKILL.md',
       '.claude/skills/rove-review/SKILL.md',
       '.grok/skills/rove-review/SKILL.md',
@@ -185,8 +186,16 @@ describe('shared review risk routing', () => {
       maxShards: LIMITS.shardMaxCountHigh,
     });
     expect(reviewPlan('medium', 'claude')).toEqual({
-      reviewers: ['codex', 'claude'],
-      coordinator: 'codex',
+      reviewers: ['antigravity', 'claude'],
+      coordinator: 'antigravity',
+      useScout: true,
+      followUp: false,
+      maxHypotheses: 4,
+      maxShards: LIMITS.shardMaxCountMedium,
+    });
+    expect(reviewPlan('medium', 'antigravity')).toEqual({
+      reviewers: ['claude', 'antigravity'],
+      coordinator: 'claude',
       useScout: true,
       followUp: false,
       maxHypotheses: 4,
@@ -240,9 +249,76 @@ describe('shared review risk routing', () => {
   // scouted plan carries a bounded shard wave led by the cross-model
   // reviewer, and a follow-up round keeps a smaller cross-model wave.
   it('keeps the shard wave cross-model-led on every plan', () => {
-    expect(reviewPlan('high', 'claude').reviewers[0]).toBe('codex');
+    expect(reviewPlan('high', 'claude').reviewers[0]).toBe('antigravity');
+    expect(reviewPlan('high', 'antigravity').reviewers[0]).toBe('claude');
     expect(reviewPlan('medium', 'codex').reviewers[0]).toBe('claude');
     expect(reviewPlan('low', 'claude').maxShards).toBe(2);
-    expect(reviewPlan('medium', 'claude', { followUp: true })).toMatchObject({ reviewers: ['codex'], maxShards: LIMITS.shardMaxCountMedium });
+    expect(reviewPlan('medium', 'claude', { followUp: true })).toMatchObject({ reviewers: ['antigravity'], maxShards: LIMITS.shardMaxCountMedium });
+  });
+
+  it('picks the default reviewer based on installed availability and explicit Codex preference', () => {
+    // Claude author: Antigravity by default when installed; falls back to Codex when Antigravity is absent;
+    // uses Codex when preferCodex is set (e.g. models.codex configured explicitly).
+    expect(reviewPlan('high', 'claude', { providers: ['claude', 'antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['antigravity', 'claude', 'antigravity'],
+      coordinator: 'antigravity',
+    });
+    expect(reviewPlan('high', 'claude', { providers: ['claude', 'codex'] })).toMatchObject({
+      reviewers: ['codex', 'claude', 'codex'],
+      coordinator: 'codex',
+    });
+    expect(reviewPlan('high', 'claude', { providers: ['claude', 'antigravity', 'codex'], preferCodex: true })).toMatchObject({
+      reviewers: ['codex', 'claude', 'codex'],
+      coordinator: 'codex',
+    });
+    // Antigravity author: Claude when available, Codex when Claude is absent, single-provider Antigravity otherwise.
+    expect(reviewPlan('high', 'antigravity', { providers: ['claude', 'antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['claude', 'antigravity', 'claude'],
+      coordinator: 'claude',
+    });
+    expect(reviewPlan('high', 'antigravity', { providers: ['antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['codex', 'antigravity', 'codex'],
+      coordinator: 'codex',
+    });
+    expect(reviewPlan('low', 'antigravity', { providers: ['antigravity'] })).toMatchObject({
+      reviewers: ['antigravity'],
+      coordinator: 'antigravity',
+    });
+    // Codex author: Claude when available, Antigravity when Claude is absent, single-provider Codex otherwise.
+    expect(reviewPlan('high', 'codex', { providers: ['claude', 'antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['claude', 'codex', 'claude'],
+      coordinator: 'claude',
+    });
+    expect(reviewPlan('high', 'codex', { providers: ['antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['antigravity', 'codex', 'antigravity'],
+      coordinator: 'antigravity',
+    });
+    // Human author: Claude + Antigravity by default; Claude + Codex when Antigravity is absent or preferCodex is set;
+    // Antigravity + Codex when Claude is absent.
+    expect(reviewPlan('high', 'human', { providers: ['claude', 'antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['claude', 'antigravity', 'claude'],
+      coordinator: 'antigravity',
+    });
+    expect(reviewPlan('high', 'human', { providers: ['claude', 'codex'] })).toMatchObject({
+      reviewers: ['claude', 'codex', 'claude'],
+      coordinator: 'codex',
+    });
+    expect(reviewPlan('high', 'human', { providers: ['claude', 'antigravity', 'codex'], preferCodex: true })).toMatchObject({
+      reviewers: ['claude', 'codex', 'claude'],
+      coordinator: 'codex',
+    });
+    expect(reviewPlan('high', 'human', { providers: ['antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['codex', 'antigravity', 'codex'],
+      coordinator: 'antigravity',
+    });
+    // Grok author: Claude if available, else Antigravity, else Codex.
+    expect(reviewPlan('medium', 'grok', { providers: ['antigravity', 'codex'] })).toMatchObject({
+      reviewers: ['antigravity', 'antigravity'],
+      coordinator: 'antigravity',
+    });
+    expect(reviewPlan('medium', 'grok', { providers: ['antigravity', 'codex'], preferCodex: true })).toMatchObject({
+      reviewers: ['codex', 'codex'],
+      coordinator: 'codex',
+    });
   });
 });

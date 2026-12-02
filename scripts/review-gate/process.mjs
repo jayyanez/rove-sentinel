@@ -172,12 +172,87 @@ export function resetProviderCleanupLatch() {
   providerCleanupFailure = null;
 }
 
-export function subscriptionEnvironment(source = process.env) {
-  const env = { ...source };
-  if (env.ROVE_REVIEW_ALLOW_API_BILLING !== '1') {
-    delete env.ANTHROPIC_API_KEY;
-    delete env.OPENAI_API_KEY;
+export function getEnvValue(env, name, { platform = process.platform } = {}) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (platform !== 'win32') return env[name];
+  const target = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === target) return value;
   }
+  return undefined;
+}
+
+export function deleteEnvKeys(env, names, { platform = process.platform } = {}) {
+  if (!env || typeof env !== 'object') return env;
+  if (platform !== 'win32') {
+    for (const name of names) delete env[name];
+    return env;
+  }
+  const targets = new Set(names.map((name) => name.toUpperCase()));
+  for (const key of Object.keys(env)) {
+    if (targets.has(key.toUpperCase())) delete env[key];
+  }
+  return env;
+}
+
+const API_BILLING_ENV_VARS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GOOGLE_GEMINI_BASE_URL',
+  'AGY_ADC_AUTH',
+];
+
+export function subscriptionEnvironment(source = process.env, { platform = process.platform } = {}) {
+  const env = { ...source };
+  if (getEnvValue(env, 'ROVE_REVIEW_ALLOW_API_BILLING', { platform }) !== '1') {
+    deleteEnvKeys(env, API_BILLING_ENV_VARS, { platform });
+  }
+  return env;
+}
+
+/** Subscription environment that always strips API billing opt-in (case-insensitively on Windows). */
+export function strictSubscriptionEnvironment(source = process.env, { platform = process.platform } = {}) {
+  const env = deleteEnvKeys({ ...source }, ['ROVE_REVIEW_ALLOW_API_BILLING'], { platform });
+  return subscriptionEnvironment(env, { platform });
+}
+
+const ANTIGRAVITY_NESTED_ENV_VARS = [
+  'ANTIGRAVITY_AGENT',
+  'ANTIGRAVITY_AGENTAPI_EXE',
+  'ANTIGRAVITY_APP_DATA_DIR',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'ANTIGRAVITY_CSRF_TOKEN',
+  'ANTIGRAVITY_LS_ADDRESS',
+  'ANTIGRAVITY_LS_VERSION',
+  'ANTIGRAVITY_SOURCE_METADATA',
+  'ANTIGRAVITY_TRAJECTORY_ID',
+  'AGY_ACP_FORCE_FILE_STORAGE',
+];
+const SYNTHETIC_SSH_CONNECTION = /^127\.0\.0\.1\s+0\s+127\.0\.0\.1\s+0$/;
+
+/**
+ * Isolated environment for Antigravity CLI (`agy`) subprocesses.
+ * Strips inherited parent Antigravity/ACP session variables (and `GEMINI_HOME`
+ * when injected by a parent harness) so Sentinel's reviewer never attaches to
+ * a calling agent's isolated session. Also clears `SSH_CONNECTION`/`SSH_CLIENT`/
+ * `SSH_TTY` on Windows, inside a nested Antigravity harness, or when a synthetic
+ * loopback `SSH_CONNECTION` (`127.0.0.1 0 127.0.0.1 0`) is present: `agy`
+ * otherwise skips the OS keyring (Windows Credential Manager) and fails with
+ * "Please sign in" even though the user is signed in locally.
+ */
+export function antigravityEnvironment(source = process.env, { platform = process.platform } = {}) {
+  const env = subscriptionEnvironment(source, { platform });
+  const nestedHarness = ANTIGRAVITY_NESTED_ENV_VARS.some((key) => Boolean(getEnvValue(env, key, { platform })));
+  deleteEnvKeys(env, ANTIGRAVITY_NESTED_ENV_VARS, { platform });
+  if (nestedHarness) deleteEnvKeys(env, ['GEMINI_HOME'], { platform });
+  const sshConnection = String(getEnvValue(env, 'SSH_CONNECTION', { platform }) ?? '').trim();
+  if (platform === 'win32' || nestedHarness || SYNTHETIC_SSH_CONNECTION.test(sshConnection)) {
+    deleteEnvKeys(env, ['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'], { platform });
+  }
+  deleteEnvKeys(env, ['AGY_CLI_DISABLE_AUTO_UPDATE'], { platform });
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   return env;
 }
 

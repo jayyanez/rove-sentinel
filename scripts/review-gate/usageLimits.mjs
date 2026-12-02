@@ -67,6 +67,14 @@ const LIMIT_PHRASES = [
   /\bout of (?:extra )?usage\b/i,
 ];
 
+// Antigravity subscription/model quota phrases. Scoped to Antigravity (or
+// direct calls without a provider name) and always qualified so generic
+// transient errors such as disk or rate quota messages never hold a provider.
+const ANTIGRAVITY_LIMIT_PHRASES = [
+  /\bexhausted your quota\b/i,
+  /\b(?:model|account|plan|subscription)\s+quota\s+(?:exhausted|exceeded|reached)\b/i,
+];
+
 const sanitize = (text) => String(text)
   // eslint-disable-next-line no-control-regex
   .replace(/[\u0000-\u001f\u007f]+/g, ' ')
@@ -78,10 +86,13 @@ const sanitize = (text) => String(text)
  * The usage-limit signature in a provider's error text, or null. `text` must
  * be error output only; the caller decides what counts as that.
  */
-export function classifyUsageLimit(text, { now = Date.now() } = {}) {
+export function classifyUsageLimit(text, { now = Date.now(), provider = null } = {}) {
   if (typeof text !== 'string' || !text) return null;
+  const phrases = !provider || provider === 'antigravity'
+    ? [...LIMIT_PHRASES, ...ANTIGRAVITY_LIMIT_PHRASES]
+    : LIMIT_PHRASES;
   const lines = text.split(/\r?\n/);
-  const line = lines.find((candidate) => LIMIT_PHRASES.some((phrase) => phrase.test(candidate)));
+  const line = lines.find((candidate) => phrases.some((phrase) => phrase.test(candidate)));
   if (line === undefined) return null;
   // The reset is read from the line that reported the limit; from the rest
   // of the text only when it is one short message, so that an unrelated
@@ -161,8 +172,8 @@ function parseResetCandidate(text, now) {
   if (inSeconds) return now + Number(inSeconds[1]) * 1000;
   const at = text.match(/"?resets_at"?\s*[:=]\s*"?(\d{9,13}|\d{4}-\d{2}-\d{2}T[^"\s,}]+)/i);
   if (at) return /^\d+$/.test(at[1]) ? epochMs(at[1]) : Date.parse(at[1]);
-  // "try again in 2 days 3 hours 5 minutes", "try again in 45 min".
-  const duration = text.match(/\btry again in\s+((?:\d+\s*[a-z]+[\s,]*(?:and\s+)?)+)/i);
+  // "try again in 2 days 3 hours 5 minutes", "resets in 3d 3h 59m", "try again in 45 min".
+  const duration = text.match(/\b(?:try again|resets?)\s+in\s+((?:\d+\s*[a-z]+[\s,]*(?:and\s+)?)+)/i);
   if (duration) {
     let total = 0;
     for (const [, amount, unit] of duration[1].matchAll(/(\d+)\s*([a-z]+)/gi)) {
@@ -228,12 +239,15 @@ export function usageLimitFromFailure(provider, error, { now = Date.now() } = {}
       const envelope = parseEnvelope(result.stdout);
       if (envelope?.is_error && typeof envelope.result === 'string') texts.push(envelope.result);
       if (typeof result.stderr === 'string') texts.push(tail(result.stderr));
+    } else if (provider === 'antigravity') {
+      texts.push(...antigravityErrorLines(result.stdout));
+      if (typeof result.stderr === 'string') texts.push(tail(result.stderr));
     } else {
       texts.push(...codexErrorLines(`${tail(result.stderr)}\n${tail(result.stdout)}`));
     }
   }
   for (const text of texts) {
-    const found = classifyUsageLimit(text, { now });
+    const found = classifyUsageLimit(text, { now, provider });
     if (found) return new ProviderUsageLimitError(provider, found);
   }
   return null;
@@ -251,6 +265,25 @@ function parseEnvelope(stdout) {
   } catch {
     return null;
   }
+}
+
+/** Error strings emitted in Antigravity JSON or stream-json result envelopes. */
+function antigravityErrorLines(stdout) {
+  if (typeof stdout !== 'string' || !stdout.trim()) return [];
+  const direct = parseEnvelope(stdout);
+  if (direct) {
+    const envelope = direct.event === 'result' && direct.result && typeof direct.result === 'object' ? direct.result : direct;
+    return envelope.status === 'ERROR' && typeof envelope.error === 'string' ? [envelope.error] : [];
+  }
+  const lines = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith('{')) continue;
+    const event = parseEnvelope(line);
+    const envelope = event?.event === 'result' && event.result && typeof event.result === 'object' ? event.result : event;
+    if (envelope?.status === 'ERROR' && typeof envelope.error === 'string') lines.push(envelope.error);
+  }
+  return lines;
 }
 
 /**

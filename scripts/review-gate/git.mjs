@@ -432,12 +432,13 @@ export async function resolveHeadSnapshot(repoRoot) {
 }
 
 export function inferAuthor(branchName, explicit = 'auto') {
-  if (!['auto', 'claude', 'codex', 'grok', 'human'].includes(explicit)) {
-    throw new Error(`Unknown author override: ${explicit}. Expected auto, claude, codex, grok, or human.`);
+  if (!['auto', 'claude', 'antigravity', 'codex', 'grok', 'human'].includes(explicit)) {
+    throw new Error(`Unknown author override: ${explicit}. Expected auto, claude, antigravity, codex, grok, or human.`);
   }
   if (explicit !== 'auto') return explicit;
   if (/^codex\//i.test(branchName)) return 'codex';
   if (/^claude\//i.test(branchName)) return 'claude';
+  if (/^(?:antigravity|agy|gemini)\//i.test(branchName)) return 'antigravity';
   if (/^grok\//i.test(branchName)) return 'grok';
   return 'human';
 }

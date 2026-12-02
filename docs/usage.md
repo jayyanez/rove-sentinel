@@ -17,12 +17,14 @@ git commit -m "Describe the change"
 npx --no-install rove-sentinel gate --base origin/main --head HEAD --author human
 ```
 
-Use `--author codex` or `--author claude` when that agent implemented the change.
-Without an explicit author, Sentinel infers it from supported branch prefixes
-and otherwise treats it as human-authored. In the default `auto` mode, Sentinel
-uses the available subscription-authenticated provider(s). Risk, authorship,
-and installed provider requirements determine each stage's routing; see
-[models and subscriptions](models.md). One provider is sufficient.
+Use `--author codex`, `--author claude`, or `--author antigravity` when that
+agent implemented the change. Without an explicit author, Sentinel infers it
+from supported branch prefixes (`codex/`, `claude/`, `antigravity/`, `agy/`,
+`gemini/`, `grok/`) and otherwise treats it as human-authored. In the default
+`auto` mode, Sentinel uses the available subscription-authenticated
+provider(s). Risk, authorship, and installed provider requirements determine
+each stage's routing; see [models and subscriptions](models.md). One provider
+is sufficient.
 
 The result identifies the exact base and head, the policy, and a retained report.
 A successful process exits with code 0; a failed or unsuccessful review exits

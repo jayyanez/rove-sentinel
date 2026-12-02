@@ -11,24 +11,34 @@ import {
   REVIEWER_SCHEMA,
 } from '../constants.mjs';
 import {
-  canonicalChangedPath,
+  antigravityPermissionPath,
+  antigravityStreamInput,
+  buildAntigravityArgs,
+  buildAntigravitySettings,
   buildClaudeArgs,
   buildCodexArgs,
+  canonicalChangedPath,
   modelPath,
   normalizeCoordinatorResult,
   normalizeReviewerResult,
   normalizeScoutResult,
+  parseAntigravityOutput,
   parseClaudeOutput,
-  reviewerPrompt,
   promptSafe,
+  reviewerPrompt,
+  runCoordinator,
+  runHypothesisReviewer,
+  runIntegrationReviewer,
+  runReviewer,
+  runScout,
+  runShardReviewer,
+  salvageProviderJson,
   shardCandidateBound,
   shardLens,
   shardPrompt,
-  runCoordinator,
-  runReviewer,
-  salvageProviderJson,
 } from '../providers.mjs';
-import { subscriptionEnvironment } from '../process.mjs';
+import { antigravityEnvironment, strictSubscriptionEnvironment, subscriptionEnvironment } from '../process.mjs';
+import { isProviderUsageLimit } from '../usageLimits.mjs';
 
 describe('subscription-backed provider adapters', () => {
   it('directs reviewers to the exact patch referenced by the neutral context', () => {
@@ -219,6 +229,10 @@ describe('subscription-backed provider adapters', () => {
     const result = subscriptionEnvironment({
       ANTHROPIC_API_KEY: 'anthropic-secret',
       OPENAI_API_KEY: 'openai-secret',
+      GEMINI_API_KEY: 'gemini-secret',
+      GOOGLE_API_KEY: 'google-secret',
+      GOOGLE_GEMINI_BASE_URL: 'https://proxy.example.com',
+      AGY_ADC_AUTH: '1',
       SAFE: 'kept',
     });
     expect(result).toEqual({ SAFE: 'kept' });
@@ -639,5 +653,288 @@ describe('prior blockers carry their location (1.13.0)', () => {
     const shard = { index: 0, kind: 'code', files: ['src/a.ts'], changedLines: 1, patch: '', reverifyBlockers: [finding] };
     const prompt = build({ provider: 'claude', contextPath: 'ctx.md', shard, shardPath: 's.diff', round: 'follow-up', priorBlocking: [finding] });
     expect(prompt).toContain('- P2 src/a.ts:42 — Stale cache');
+  });
+});
+
+describe('Antigravity CLI provider adapter (1.22.0)', () => {
+  it('builds read-only per-session settings without --add-dir on untrusted checkouts', () => {
+    expect(antigravityPermissionPath(String.raw`C:\repo\worktree\\`)).toBe('C:/repo/worktree');
+    expect(() => antigravityPermissionPath('C:/bad)/path')).toThrow(/cannot be represented safely/);
+    expect(() => antigravityPermissionPath('')).toThrow(/cannot be represented safely/);
+
+    const settings = buildAntigravitySettings({
+      checkout: [String.raw`C:\repo\worktree`, String.raw`C:\repo\worktree`],
+      contextDirectory: [String.raw`C:\tmp\rove-review-context-abc`, String.raw`C:\canonical\rove-review-context-abc`],
+    });
+    expect(settings).toEqual({
+      agentMode: '',
+      toolPermission: 'request-review',
+      allowNonWorkspaceAccess: false,
+      enableTerminalSandbox: true,
+      disableSlashCommands: true,
+      modelProvider: '',
+      useG1Credits: false,
+      permissions: {
+        allow: [
+          'read_file(C:/repo/worktree)',
+          'read_file(C:/tmp/rove-review-context-abc)',
+          'read_file(C:/canonical/rove-review-context-abc)',
+        ],
+        deny: [
+          'write_file(*)',
+          'command(*)',
+          'read_url(*)',
+          'execute_url(*)',
+          'mcp(*)',
+        ],
+      },
+    });
+  });
+
+  it('isolates Antigravity subprocess env from parent harness and synthetic/Windows SSH variables', () => {
+    const nested = antigravityEnvironment({
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_APP_DATA_DIR: '/isolated/app-data',
+      ANTIGRAVITY_LS_ADDRESS: 'localhost:60000',
+      ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf',
+      AGY_ACP_FORCE_FILE_STORAGE: '1',
+      GEMINI_HOME: '/isolated/gemini-home',
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+      SSH_CLIENT: '127.0.0.1 0 22',
+      SSH_TTY: '/dev/pts/0',
+      GEMINI_API_KEY: 'api-key',
+      ANTIGRAVITY_DISABLE_EMBEDDED_RIPGREP: '1',
+      SAFE: 'kept',
+    }, { platform: 'linux' });
+    expect(nested).toEqual({
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      ANTIGRAVITY_DISABLE_EMBEDDED_RIPGREP: '1',
+      SAFE: 'kept',
+    });
+
+    // Real SSH on POSIX outside a nested Antigravity harness is preserved so
+    // headless Linux/macOS SSH sessions keep their remote OAuth/file behavior.
+    const posixSsh = antigravityEnvironment({
+      SSH_CONNECTION: '203.0.113.10 54321 203.0.113.20 22',
+      SSH_CLIENT: '203.0.113.10 54321 22',
+      GEMINI_HOME: '/custom/gemini-home',
+    }, { platform: 'darwin' });
+    expect(posixSsh.SSH_CONNECTION).toBe('203.0.113.10 54321 203.0.113.20 22');
+    expect(posixSsh.SSH_CLIENT).toBe('203.0.113.10 54321 22');
+    expect(posixSsh.GEMINI_HOME).toBe('/custom/gemini-home');
+
+    // Synthetic loopback SSH_CONNECTION is always stripped even without ANTIGRAVITY_*.
+    const syntheticSsh = antigravityEnvironment({
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+    }, { platform: 'linux' });
+    expect(syntheticSsh.SSH_CONNECTION).toBeUndefined();
+
+    // Windows always strips SSH_* and mixed-case credentials/harness keys so
+    // `agy` reads Windows Credential Manager consistently and no secret leaks.
+    const windowsSsh = antigravityEnvironment({
+      Ssh_Connection: '203.0.113.10 54321 203.0.113.20 22',
+      ssh_client: '203.0.113.10 54321 22',
+      SSH_TTY: '/dev/pts/0',
+      Gemini_Api_Key: 'mixed-case-secret',
+      Google_Api_Key: 'mixed-case-google',
+      Google_Gemini_Base_Url: 'https://proxy.example.com',
+      Agy_Adc_Auth: '1',
+      Antigravity_Agent: '1',
+      Gemini_Home: 'C:\\isolated\\gemini',
+      agy_cli_disable_auto_update: 'false',
+      Safe: 'kept',
+    }, { platform: 'win32' });
+    expect(windowsSsh).toEqual({
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      Safe: 'kept',
+    });
+
+    const mixedBilling = subscriptionEnvironment({
+      Anthropic_Api_Key: 'a',
+      Openai_Api_Key: 'o',
+      Gemini_Api_Key: 'g',
+      Safe: 'kept',
+    }, { platform: 'win32' });
+    expect(mixedBilling).toEqual({ Safe: 'kept' });
+
+    const strictMixed = strictSubscriptionEnvironment({
+      Rove_Review_Allow_Api_Billing: '1',
+      Anthropic_Api_Key: 'a',
+      Gemini_Api_Key: 'g',
+      Safe: 'kept',
+    }, { platform: 'win32' });
+    expect(strictMixed).toEqual({ Safe: 'kept' });
+  });
+
+  it('builds headless stream-json and one-shot json CLI invocations', () => {
+    const streamArgs = buildAntigravityArgs({
+      schemaPath: 'C:\\ctx\\schema.json',
+      settingsPath: 'C:\\ctx\\agy-settings.json',
+      prompt: 'ignored-when-stdin',
+      stdin: true,
+      ...PROVIDER_PROFILE.antigravityReviewer,
+    });
+    expect(streamArgs).toEqual([
+      '--disable-slash-commands',
+      '--sandbox',
+      '--settings', 'C:\\ctx\\agy-settings.json',
+      '--json-schema', 'C:\\ctx\\schema.json',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--model', 'gemini-4-neon',
+      '--effort', 'high',
+    ]);
+    expect(streamArgs).not.toContain('--add-dir');
+    expect(streamArgs).not.toContain('-p');
+    expect(JSON.parse(antigravityStreamInput('hello world'))).toEqual({
+      event: 'user',
+      message: { content: 'hello world' },
+    });
+
+    const oneShotArgs = buildAntigravityArgs({
+      schemaPath: 'schema.json',
+      settingsPath: 'settings.json',
+      prompt: 'review this',
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      stdin: false,
+    });
+    expect(oneShotArgs).toContain('-p');
+    expect(oneShotArgs[oneShotArgs.indexOf('-p') + 1]).toBe('review this');
+    expect(oneShotArgs.slice(oneShotArgs.indexOf('--output-format'), oneShotArgs.indexOf('--output-format') + 2)).toEqual(['--output-format', 'json']);
+    expect(oneShotArgs.slice(oneShotArgs.indexOf('--effort'), oneShotArgs.indexOf('--effort') + 2)).toEqual(['--effort', 'xhigh']);
+  });
+
+  it('parses Antigravity JSON and NDJSON stream-json result envelopes and rejects errors', () => {
+    const answer = { review_complete: true, effort_request: null, summary: 'Clean.', candidates: [] };
+    expect(parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', structured_output: answer }))).toEqual(answer);
+    expect(parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', response: JSON.stringify(answer) }))).toEqual(answer);
+    const stream = [
+      'diagnostic line before NDJSON',
+      JSON.stringify({ event: 'step', step: { type: 'thinking' } }),
+      JSON.stringify({ event: 'assistant', message: { content: 'Checking...' } }),
+      JSON.stringify({ event: 'result', result: { status: 'SUCCESS', structured_output: answer } }),
+    ].join('\n');
+    expect(parseAntigravityOutput(stream)).toEqual(answer);
+    expect(() => parseAntigravityOutput('')).toThrow(/empty output/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ event: 'step' }))).toThrow(/no terminal result envelope/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS' }))).toThrow(/no structured output/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: null, error: 'failed', structured_output: answer }))).toThrow(/unknown status: failed/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ structured_output: answer }))).toThrow(/unknown status/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', error: 'partial failure', structured_output: answer }))).toThrow(/SUCCESS: partial failure/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', finished_reason: 'max_turns', structured_output: answer }))).toThrow(/did not complete: max_turns/);
+    let captured: unknown = null;
+    try {
+      parseAntigravityOutput(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'You have exhausted your quota for this model. It resets in 2h 30m.' } }));
+    } catch (error) {
+      captured = error;
+    }
+    expect(captured).toMatchObject({ providerError: 'You have exhausted your quota for this model. It resets in 2h 30m.' });
+  });
+
+  it('executes Antigravity across reviewer, shard, scout, hypothesis, integration, and coordinator roles with escalation and quota classification', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'rove-review-agy-provider-'));
+    const bundle = {
+      directory,
+      contextPath: path.join(directory, 'context.md'),
+      reviewerSchemaPath: path.join(directory, 'reviewer.schema.json'),
+      scoutSchemaPath: path.join(directory, 'scout.schema.json'),
+      providerExecutions: [] as Array<Record<string, unknown>>,
+      async writeArtifact(name: string, text: string) {
+        const target = path.join(directory, name);
+        await writeFile(target, text);
+        return target;
+      },
+    };
+    const streamOk = (structured: unknown) => ({
+      code: 0,
+      stdout: `${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', structured_output: structured } })}\n`,
+      stderr: '',
+    });
+    const hypothesis = { title: 'Race', file: 'src/a.ts', line: 10, lens: 'lifecycle', claim: 'c', why: 'w' };
+    const candidate = { id: 'antigravity-0-0', title: 'Race', file: 'src/a.ts', line: 10 };
+
+    try {
+      // 1. Effort escalation from high -> xhigh in runReviewer.
+      let reviewerAttempt = 0;
+      const reviewerRunner = vi.fn(async (command, args, options) => {
+        expect(command).toBe('agy');
+        expect(options.cwd).toBe(directory);
+        expect(options.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
+        expect(options.env.GEMINI_API_KEY).toBeUndefined();
+        const settingsPath = args[args.indexOf('--settings') + 1];
+        expect(path.dirname(settingsPath)).toBe(directory);
+        const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+        expect(settings.permissions.deny).toContain('command(*)');
+        expect(settings.permissions.allow).toContain(`read_file(${antigravityPermissionPath(directory)})`);
+        const parsedInput = JSON.parse(options.input);
+        expect(parsedInput.event).toBe('user');
+        reviewerAttempt += 1;
+        if (reviewerAttempt === 1) {
+          expect(args[args.indexOf('--effort') + 1]).toBe('high');
+          return streamOk({ review_complete: false, effort_request: 'Need deeper trace across callers.', summary: 'Escalating.', candidates: [] });
+        }
+        expect(args[args.indexOf('--effort') + 1]).toBe('xhigh');
+        return streamOk({ review_complete: true, effort_request: null, summary: 'Verified at ceiling.', candidates: [] });
+      });
+      await expect(runReviewer({ provider: 'antigravity', roleIndex: 0, checkout: directory, bundle, runner: reviewerRunner }))
+        .resolves.toMatchObject({ provider: 'antigravity', summary: 'Verified at ceiling.', candidates: [] });
+      expect(reviewerRunner).toHaveBeenCalledTimes(2);
+
+      // 2. Shard, scout, hypothesis, integration, and coordinator adapters.
+      const okReviewer = vi.fn(async () => streamOk({ review_complete: true, effort_request: null, summary: 'Shard ok.', candidates: [] }));
+      await expect(runShardReviewer({
+        provider: 'antigravity', roleIndex: 0, checkout: directory, bundle, runner: okReviewer,
+        shard: { index: 0, kind: 'code', files: ['src/a.ts'], changedLines: 5, patch: 'diff --git a/src/a.ts b/src/a.ts\n+export const x = 1;\n' },
+      })).resolves.toMatchObject({ provider: 'antigravity', summary: 'Shard ok.' });
+
+      const okScout = vi.fn(async () => streamOk({ review_complete: true, effort_request: null, summary: 'Scout ok.', hypotheses: [hypothesis] }));
+      await expect(runScout({ provider: 'antigravity', checkout: directory, bundle, runner: okScout }))
+        .resolves.toMatchObject({ summary: 'Scout ok.', hypotheses: [hypothesis] });
+
+      await expect(runHypothesisReviewer({ provider: 'antigravity', roleIndex: 1, checkout: directory, bundle, hypothesis, runner: okReviewer }))
+        .resolves.toMatchObject({ provider: 'antigravity', summary: 'Shard ok.' });
+
+      await expect(runIntegrationReviewer({ provider: 'antigravity', roleIndex: 2, checkout: directory, bundle, hypotheses: [hypothesis], runner: okReviewer }))
+        .resolves.toMatchObject({ provider: 'antigravity', summary: 'Shard ok.' });
+
+      const okCoordinator = vi.fn(async (_cmd, args) => {
+        const schemaPath = args[args.indexOf('--json-schema') + 1];
+        const schema = JSON.parse(await readFile(schemaPath, 'utf8'));
+        expect(schema.properties.findings.items.properties.candidate_id.enum).toEqual([candidate.id]);
+        return streamOk({
+          review_complete: true,
+          effort_request: null,
+          summary: 'Dismissed.',
+          findings: [{
+            candidate_id: candidate.id, title: candidate.title, priority: 'P3', file: candidate.file, line: candidate.line,
+            disposition: 'dismissed', reason: 'Guarded.', scenario: 'None.', proposed_test: 'Existing.',
+          }],
+        });
+      });
+      await expect(runCoordinator({ provider: 'antigravity', checkout: directory, bundle, candidates: [candidate], runner: okCoordinator, batchIndex: 0 }))
+        .resolves.toMatchObject({ findings: [{ candidate_id: candidate.id, disposition: 'dismissed' }] });
+
+      // 3. Quota exhaustion inside a non-zero stream-json error envelope becomes ProviderUsageLimitError.
+      const quotaRunner = vi.fn(async () => {
+        throw Object.assign(new Error('agy exited with code 1'), {
+          code: 'NON_ZERO_EXIT',
+          result: {
+            stdout: `${JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'You have exhausted your quota for this model. It resets in 3d 3h 59m.' } })}\n`,
+            stderr: '',
+          },
+        });
+      });
+      let quotaError: unknown = null;
+      try {
+        await runReviewer({ provider: 'antigravity', roleIndex: 0, checkout: directory, bundle, runner: quotaRunner });
+      } catch (error) {
+        quotaError = error;
+      }
+      expect(isProviderUsageLimit(quotaError)).toBe(true);
+      expect(quotaError).toMatchObject({ provider: 'antigravity' });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

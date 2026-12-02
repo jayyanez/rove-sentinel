@@ -338,11 +338,21 @@ describe('review watcher heartbeat coverage', () => {
       ROVE_REVIEW_ALLOW_API_BILLING: '1',
       ANTHROPIC_API_KEY: 'anthropic-key',
       OPENAI_API_KEY: 'openai-key',
+      GEMINI_API_KEY: 'gemini-key',
+      GOOGLE_API_KEY: 'google-key',
+      GOOGLE_GEMINI_BASE_URL: 'https://proxy.example.com',
+      AGY_ADC_AUTH: 'true',
       PATH: 'safe-path',
     };
 
     expect(scrubLongLivedWatcherEnvironment(environment)).toEqual({ PATH: 'safe-path' });
     expect(environment).toEqual({ PATH: 'safe-path' });
+    expect(scrubLongLivedWatcherEnvironment({
+      Rove_Review_Allow_Api_Billing: '1',
+      Gemini_Api_Key: 'mixed-case',
+      Google_Gemini_Base_Url: 'https://proxy.example.com',
+      PATH: 'safe-path',
+    }, { platform: 'win32' })).toEqual({ PATH: 'safe-path' });
   });
 
   it('scrubs the real inherited environment before a foreground watcher can review', async () => {

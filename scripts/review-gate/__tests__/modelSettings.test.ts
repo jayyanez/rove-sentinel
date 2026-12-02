@@ -3,12 +3,17 @@ import { normalizeConfig } from '../config.mjs';
 import { reviewPolicySnapshot } from '../context.mjs';
 import { PROVIDER_PROFILE } from '../constants.mjs';
 import { reviewPlan } from '../risk.mjs';
-import { validateModelClients } from '../modelSettings.mjs';
+import { validateModelClients, prefersCodexPeer } from '../modelSettings.mjs';
 
 describe('project model profiles and provider requirements', () => {
   it('pins all default roles to the requested models at high effort', () => {
     for (const [role, profile] of Object.entries(PROVIDER_PROFILE)) {
-      expect(profile.model).toBe(role.startsWith('claude') ? 'claude-opus-5-5' : 'gpt-6.2-sol');
+      const expected = role.startsWith('claude')
+        ? 'claude-opus-5-5'
+        : role.startsWith('antigravity')
+          ? 'gemini-4-neon'
+          : 'gpt-6.2-sol';
+      expect(profile.model).toBe(expected);
       expect(profile.effort).toBe('high');
       expect(profile.maxEffort).toBe('xhigh');
     }
@@ -44,16 +49,74 @@ describe('project model profiles and provider requirements', () => {
     { models: { codex: { model: 'gpt-6.2-sol', effort: 'minimal', maxEffort: 'minimal' } } },
     { models: { codex: { effort: 'minimal' } } },
     { models: { claude: { model: 'claude-opus-4-6', maxEffort: 'xhigh' } } },
+    { models: { antigravity: { effort: 'none' } } },
+    { models: { antigravity: { effort: 'minimal' } } },
+    { models: { antigravity: { model: 'gemini-4-neon', effort: 'max' } } },
+    { models: { antigravity: { model: 'gemini-4-neon', maxEffort: 'max' } } },
     { models: { codex: { temperature: 0 } } },
   ])('rejects invalid or incompatible profile settings: %j', (config) => {
     expect(() => normalizeConfig(config)).toThrow();
   });
 
-  it.each(['claude', 'codex'])('preserves high-risk roles with only %s available', (provider) => {
+  it.each(['claude', 'antigravity', 'codex'])('preserves high-risk roles with only %s available', (provider) => {
     const plan = reviewPlan('high', provider, { providers: [provider] });
     expect(plan.reviewers).toEqual([provider, provider, provider]);
     expect(plan.coordinator).toBe(provider);
     expect(plan.useScout).toBe(true);
+  });
+
+  it('validates Antigravity profiles, minimum CLI version, and explicit Codex peer preference', () => {
+    const config = normalizeConfig({
+      providers: 'antigravity',
+      models: { antigravity: { model: 'gemini-4-neon', effort: 'high', maxEffort: 'xhigh' } },
+    });
+    expect(config.providers).toBe('antigravity');
+    expect(config.models.antigravity).toEqual({ model: 'gemini-4-neon', effort: 'high', maxEffort: 'xhigh' });
+    for (const effort of ['low', 'medium', 'high', 'xhigh']) {
+      expect(normalizeConfig({ models: { antigravity: { model: 'gemini-4-neon', effort } } }).models.antigravity.effort).toBe(effort);
+    }
+    expect(normalizeConfig({ models: { antigravity: { model: 'gemini-4-carbon', effort: 'high', maxEffort: 'max' } } }).models.antigravity.maxEffort).toBe('max');
+
+    const agy = (version: string) => ({ selected: ['antigravity'], availability: { antigravity: { version } } });
+    expect(() => validateModelClients({}, agy('1.5.21'))).toThrow(/antigravity 1\.5\.22 or later is required; detected 1\.5\.21\. Update Antigravity CLI \(agy\) to 1\.5\.22 or later\./);
+    expect(() => validateModelClients({}, agy('1.5.21'))).not.toThrow(/configure a model/);
+    expect(() => validateModelClients({}, agy('agy dev build'))).toThrow(/detected version could not be parsed/);
+    expect(() => validateModelClients({}, agy(''))).toThrow(/detected version could not be parsed/);
+    expect(() => validateModelClients({}, agy('1.5.22'))).not.toThrow();
+    expect(() => validateModelClients({}, agy('1.6.0'))).not.toThrow();
+
+    // An incompatible optional CLI is filtered out under `both` or `auto` when
+    // the remaining compatible clients still satisfy the requirement, while
+    // failing closed when they do not.
+    const threeWithOldCodex = {
+      selected: ['claude', 'antigravity', 'codex'],
+      availability: {
+        claude: { available: true, version: '2.1.333 (Claude Code)' },
+        antigravity: { available: true, version: '1.5.22' },
+        codex: { available: true, version: 'codex-cli 0.159.0' },
+      },
+    };
+    expect(validateModelClients({ providers: 'both' }, threeWithOldCodex)).toEqual(['claude', 'antigravity']);
+    expect(threeWithOldCodex.selected).toEqual(['claude', 'antigravity']);
+    expect(threeWithOldCodex.availability.codex).toMatchObject({
+      available: false,
+      error: expect.stringMatching(/codex 0\.170\.0 or later is required/),
+    });
+    const twoWithOldCodex = {
+      selected: ['claude', 'codex'],
+      availability: {
+        claude: { available: true, version: '2.1.333 (Claude Code)' },
+        codex: { available: true, version: 'codex-cli 0.159.0' },
+      },
+    };
+    expect(() => validateModelClients({ providers: 'both' }, twoWithOldCodex)).toThrow(/codex 0\.170\.0 or later/);
+    expect(validateModelClients({ providers: 'auto' }, twoWithOldCodex)).toEqual(['claude']);
+    expect(twoWithOldCodex.availability.codex.available).toBe(false);
+
+    expect(prefersCodexPeer({})).toBe(false);
+    expect(prefersCodexPeer(normalizeConfig({ models: { claude: { effort: 'high' } } }))).toBe(false);
+    expect(prefersCodexPeer(normalizeConfig({ models: { codex: { model: 'gpt-6.2-sol' } } }))).toBe(true);
+    expect(prefersCodexPeer(normalizeConfig({ models: { codex: { model: 'gpt-6.2-sol' }, antigravity: { model: 'gemini-4-neon' } } }))).toBe(false);
   });
   it('refuses the measured incompatible Codex client before model work', () => {
     const pinned = normalizeConfig({ models: { codex: { model: 'gpt-6.1-sol' } } });

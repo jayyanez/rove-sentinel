@@ -1,17 +1,18 @@
-import { runProcess, subscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
-import { PROVIDERS, selectProviders } from './modelSettings.mjs';
+import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
+import { PROVIDERS, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
 
 /** The providers a requirement asks for, less any a restart dropped. */
 function wantedProviders(mode, exclude = []) {
-  return mode === 'claude' || mode === 'codex' ? [mode] : PROVIDERS.filter((provider) => !exclude.includes(provider));
+  return PROVIDERS.includes(mode) ? [mode] : PROVIDERS.filter((provider) => !exclude.includes(provider));
 }
 
 /**
  * Why a review cannot start because of provider holds, or null. `auto`
  * leaves a held provider out, and fails only when every candidate is held
- * for its usage limit; an explicit requirement never falls back.
+ * for its usage limit; `both` fails when holds leave fewer than two
+ * candidates; a single explicit provider refuses immediately.
  */
 export function providerHoldRefusal(mode, holds = {}, candidates = wantedProviders(mode)) {
   const held = heldProviders(mode, candidates, holds);
@@ -22,6 +23,7 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
       ? `No review provider is available: ${reasons}. Rerun after that time, or with --force to try them again now.`
       : null;
   }
+  if (mode === 'both' && candidates.length - held.length >= 2) return null;
   return `Provider requirement ${mode} cannot be satisfied: ${reasons}. Sentinel does not fall back to another provider under an explicit requirement; rerun after that time, or with --force to try again now.`;
 }
 
@@ -30,8 +32,56 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
  * null. Only the CLI's own status command runs; no credential is read.
  */
 async function authError(provider, { run, repoRoot, env }) {
-  const auth = await run(provider, provider === 'claude' ? ['auth', 'status'] : ['login', 'status'],
-    { cwd: repoRoot, env, timeoutMs: 30_000, allowFailure: true });
+  const command = providerCommand(provider);
+  const args = provider === 'claude'
+    ? ['auth', 'status']
+    : provider === 'antigravity'
+      ? ['usage', '--json']
+      : ['login', 'status'];
+  const probeEnv = provider === 'antigravity' ? antigravityEnvironment(env) : env;
+  const auth = await run(command, args, { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
+  if (provider === 'antigravity') {
+    const combined = `${auth.stdout || ''}\n${auth.stderr || ''}`;
+    if (auth.code !== 0) {
+      if (/GEMINI_API_KEY|\bAPI key\b/i.test(combined)) {
+        return 'Antigravity CLI is configured with a Gemini API key rather than a signed-in Google account.';
+      }
+      if (/Please sign in|authentication required|not signed in/i.test(combined)) {
+        return 'Antigravity CLI is not authenticated. Run `agy` interactively to sign in.';
+      }
+      return 'antigravity authentication check failed.';
+    }
+    let status;
+    try { status = JSON.parse(auth.stdout); }
+    catch { return 'Antigravity CLI usage status returned invalid JSON.'; }
+    if (!status || typeof status !== 'object' || Array.isArray(status)) {
+      return 'Antigravity CLI usage status returned an unexpected shape.';
+    }
+    if (status.loggedIn === false) return 'Antigravity CLI is not authenticated.';
+    if (status.authMethod === 'api_key') return 'Antigravity CLI is not authenticated through a Google account subscription.';
+    if (status.status === 'ERROR' || (typeof status.error === 'string' && status.error.trim())) {
+      return `Antigravity CLI usage check returned an error: ${String(status.error || 'unknown error').slice(0, 200)}`;
+    }
+    if (status.status !== undefined && status.status !== 'SUCCESS') {
+      return `Antigravity CLI usage check returned status ${String(status.status).slice(0, 80)}.`;
+    }
+    // Fail closed: require positive account/usage evidence matching real
+    // `agy usage --json` output rather than certifying an arbitrary object.
+    const hasUsageCommand = status.status === 'SUCCESS'
+      && status.command?.name === 'usage'
+      && Array.isArray(status.command?.data?.groups);
+    const hasSuccessResponse = status.status === 'SUCCESS'
+      && typeof status.response === 'string'
+      && status.response.trim().length > 0;
+    const hasNonEmptyQuotas = Array.isArray(status.quotas) && status.quotas.length > 0;
+    const hasNonEmptyGroups = Array.isArray(status.groups) && status.groups.length > 0;
+    const hasExplicitLogin = status.loggedIn === true
+      && (status.authMethod === undefined || /^(?:google|oauth)$/i.test(String(status.authMethod)));
+    if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
+      return 'Antigravity CLI usage status returned an unexpected shape.';
+    }
+    return null;
+  }
   if (auth.code !== 0) return `${provider} authentication check failed.`;
   if (provider === 'claude') {
     let status;
@@ -65,7 +115,7 @@ export async function settleEvery(promises) {
  * that account's variable set: `{ claude: [{ label, signedIn, error? }] }`.
  */
 export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env } = {}) {
-  const safeEnv = subscriptionEnvironment(env);
+  const safeEnv = strictSubscriptionEnvironment(env);
   const result = {};
   await settleEvery(Object.entries(accounts ?? {}).map(async ([provider, list]) => {
     result[provider] = await settleEvery(list.map(async (account) => {
@@ -99,8 +149,7 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
 export async function detectSubscriptions(repoRoot, {
   mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null,
 } = {}) {
-  const safeEnv = subscriptionEnvironment({ ...env, ROVE_REVIEW_ALLOW_API_BILLING: undefined });
-  delete safeEnv.ROVE_REVIEW_ALLOW_API_BILLING;
+  const safeEnv = strictSubscriptionEnvironment(env);
   const wanted = wantedProviders(mode, exclude);
   const refusal = providerHoldRefusal(mode, holds, wanted);
   if (refusal) throw new Error(refusal);
@@ -109,7 +158,8 @@ export async function detectSubscriptions(repoRoot, {
   const accountStatus = {};
   const probe = async (provider) => {
     try {
-      const version = await run(provider, ['--version'], { cwd: repoRoot, env: safeEnv, timeoutMs: 30_000, allowFailure: true });
+      const probeEnv = provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv;
+      const version = await run(providerCommand(provider), ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);
       const list = accounts?.[provider];
       if (list?.length) {
@@ -138,8 +188,21 @@ export async function detectSubscriptions(repoRoot, {
   for (const provider of held) {
     availability[provider] ??= { available: false, error: describeProviderHold(provider, holds[provider]), hold: holds[provider] };
   }
+  const available = wanted.filter((provider) => availability[provider]?.available);
+  const probeErrors = wanted
+    .filter((provider) => !availability[provider]?.available && !held.includes(provider) && availability[provider]?.error)
+    .map((provider) => `${provider}: ${availability[provider].error}`);
+  const otherDetails = probeErrors.length ? ` Other providers: ${probeErrors.join(' ')}` : '';
+  if (mode === 'auto' && !available.length && held.length) {
+    const holdRefusal = providerHoldRefusal(mode, holds, held);
+    if (holdRefusal) throw new Error(`${holdRefusal}${otherDetails}`);
+  }
+  if (mode === 'both' && available.length < 2 && held.length) {
+    const holdRefusal = providerHoldRefusal(mode, holds, [...available, ...held]);
+    if (holdRefusal) throw new Error(`${holdRefusal}${otherDetails}`);
+  }
   let selected;
-  try { selected = selectProviders(mode, wanted.filter((provider) => availability[provider]?.available)); }
+  try { selected = selectProviders(mode, available); }
   catch (error) {
     const details = wanted.filter((provider) => !availability[provider]?.available)
       .map((provider) => availability[provider]?.error).join(' ');

@@ -48,11 +48,12 @@ async function makeRepository() {
   return { root, base, head, stateRoot };
 }
 
-function policy(providers?: string) {
-  return reviewPolicySnapshot({ charter: '# Charter\n', lessons: '# Lessons\n', ...(providers ? { config: { providers } } : {}) });
+function policy(providers?: string, extraConfig: Record<string, unknown> = {}) {
+  const config = { ...(providers ? { providers } : {}), ...extraConfig };
+  return reviewPolicySnapshot({ charter: '# Charter\n', lessons: '# Lessons\n', ...(Object.keys(config).length ? { config } : {}) });
 }
 
-const limit = (provider: 'claude' | 'codex') => new ProviderUsageLimitError(provider, {
+const limit = (provider: 'claude' | 'antigravity' | 'codex') => new ProviderUsageLimitError(provider, {
   resetAt: Date.now() + 4 * 24 * 3_600_000,
   message: "You've hit your usage limit. Upgrade to Pro or try again in 4 days.",
 });
@@ -716,5 +717,82 @@ describe('the round veto: any unmarked failure of a stage that fails the round (
       },
     });
     expect(result).toMatchObject({ status: 'pass', providerSelection: ['claude'], providerFallback: { dropped: ['codex'], reason: 'provider-failure' } });
+  });
+});
+
+describe('three-provider Antigravity default routing and quota fallback (1.22.0)', () => {
+  const common = {
+    risk: 'high',
+    scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+    deterministicLanes: async () => ({ lanes: [], findings: [] }),
+  };
+
+  it('prefers Antigravity over Codex for Claude-authored changes by default, and switches to Codex when models.codex is explicitly configured', async () => {
+    const { root, base, head, stateRoot } = await makeRepository();
+    const defaultCalls: string[] = [];
+    const defaultResult = await runGate({
+      ...common, repoRoot: root, stateRoot, base, head, author: 'claude', policy: policy(),
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      shardReviewer: async (args) => { defaultCalls.push(args.provider); return reviewed(args); },
+    });
+    expect(defaultResult.status).toBe('pass');
+    expect(defaultResult.providerSelection).toEqual(['claude', 'antigravity', 'codex']);
+    expect(defaultCalls).toContain('antigravity');
+    expect(defaultCalls).not.toContain('codex');
+
+    const codexCalls: string[] = [];
+    const codexOverride = await runGate({
+      ...common, repoRoot: root, stateRoot, base, head, author: 'claude', force: true,
+      policy: policy(undefined, { models: { codex: { model: 'gpt-6.2-sol' } } }),
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      shardReviewer: async (args) => { codexCalls.push(args.provider); return reviewed(args); },
+    });
+    expect(codexOverride.status).toBe('pass');
+    expect(codexCalls).toContain('codex');
+    expect(codexCalls).not.toContain('antigravity');
+  });
+
+  it('falls back from Antigravity to Codex while preserving cross-model diversity when Antigravity hits its quota', async () => {
+    const { root, base, head, stateRoot } = await makeRepository();
+    const calls: string[] = [];
+    const shardReviewer = vi.fn(async (args) => {
+      calls.push(args.provider);
+      if (args.provider === 'antigravity') throw limit('antigravity');
+      return reviewed(args);
+    });
+    const result = await runGate({
+      ...common, repoRoot: root, stateRoot, base, head, author: 'claude', policy: policy(),
+      availableProviders: ['claude', 'antigravity', 'codex'], shardReviewer,
+    });
+    expect(result).toMatchObject({
+      status: 'pass',
+      providerSelection: ['claude', 'codex'],
+      modelDiversity: 'multiple-providers',
+      providerFallback: { dropped: ['antigravity'], reason: 'usage-limit', restarted: true },
+    });
+    expect(calls).toContain('antigravity');
+    expect(calls).toContain('codex');
+    expect(Object.keys(await readProviderHolds(await ensureState(stateRoot)))).toEqual(['antigravity']);
+  });
+
+  it('records providerFallback visibly under providers: both when one of three providers is held', async () => {
+    const { root, base, head, stateRoot } = await makeRepository();
+    await recordProviderHolds(await ensureState(stateRoot), [{
+      provider: 'codex',
+      resetAt: Date.now() + 4 * 24 * 3_600_000,
+      message: "You've hit your usage limit.",
+    }]);
+    const calls: string[] = [];
+    const result = await runGate({
+      ...common, repoRoot: root, stateRoot, base, head, author: 'claude', policy: policy('both'),
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      shardReviewer: async (args) => { calls.push(args.provider); return reviewed(args); },
+    });
+    expect(result).toMatchObject({
+      status: 'pass',
+      providerSelection: ['claude', 'antigravity'],
+      providerFallback: { dropped: ['codex'], reason: 'usage-limit', restarted: false },
+    });
+    expect(calls).not.toContain('codex');
   });
 });
