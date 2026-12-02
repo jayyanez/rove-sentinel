@@ -66,9 +66,11 @@ Temporary PR/branch provider overrides (never written to repository files or def
   gate --provider claude,codex                  Cross-model review with Claude + Codex only
   gate --provider auto                          Clear the branch override and return to defaults
 Overrides stay bound to the branch and merge-base in Sentinel's local state across follow-up
-rounds, git push, and PR watcher syncs until the branch changes, the base moves, or
---provider auto clears them. Passing any of --provider/--model/--effort replaces the branch's
-temporary override; --dry-run previews without saving; detached HEAD applies one-shot only.
+rounds, git push, and PR watcher syncs (for up to 30 days) until the branch name or merge-base
+changes (for example a new branch, a branch off a newer base, or rebasing/merging the base
+branch into this branch) or --provider auto clears them. Passing any of
+--provider/--model/--effort replaces the branch's temporary override; --dry-run previews
+without saving or deleting state; a detached HEAD without --branch applies one-shot only.
 Installed policy guardrails still apply (for example, providers: "both" still requires at least
 two providers, and explicit single-provider policy refuses switching providers). status lists
 active branch overrides.

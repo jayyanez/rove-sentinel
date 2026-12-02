@@ -1,5 +1,5 @@
-import { PROVIDERS, normalizeModels } from './modelSettings.mjs';
-import { hashText } from './storage.mjs';
+import { EFFORTS, PROVIDERS, normalizeModels } from './modelSettings.mjs';
+import { hashText, readBranchOverride } from './storage.mjs';
 
 /**
  * Temporary, branch/PR-scoped provider, model, and effort overrides (1.23.0).
@@ -237,17 +237,35 @@ function validateAndBuildEffective({ providers, models, installedConfig = {}, br
 
   // Merge model/effort overrides onto the installed models configuration.
   // An explicit override for a provider applies uniformly across all of its
-  // roles and lets normalizeModels compute the model-appropriate ceiling so
-  // project per-role settings cannot silently mask the requested model/effort.
+  // roles while preserving any installed `maxEffort` ceiling (raising it only
+  // to an explicitly requested higher `--effort`, or clamping Claude 4.6's
+  // unsupported `xhigh` ceiling down to `high` when switching to that model).
   const mergedModels = { ...(installedConfig?.models || {}) };
   if (canonicalModels) {
     for (const [provider, patch] of Object.entries(canonicalModels)) {
       const existing = installedConfig?.models?.[provider];
       const base = existing && typeof existing === 'object' ? { ...existing } : {};
       delete base.roles;
-      delete base.maxEffort;
       if (patch.model !== undefined) base.model = patch.model;
       if (patch.effort !== undefined) base.effort = patch.effort;
+      if (typeof base.maxEffort === 'string') {
+        if (
+          patch.effort !== undefined
+          && EFFORTS.includes(patch.effort)
+          && EFFORTS.includes(base.maxEffort)
+          && EFFORTS.indexOf(patch.effort) > EFFORTS.indexOf(base.maxEffort)
+        ) {
+          base.maxEffort = patch.effort;
+        } else if (
+          patch.model !== undefined
+          && patch.effort === undefined
+          && provider === 'claude'
+          && /^claude-(?:opus|sonnet)-4-6(?:-|$)/.test(patch.model)
+          && base.maxEffort === 'xhigh'
+        ) {
+          base.maxEffort = 'high';
+        }
+      }
       mergedModels[provider] = base;
     }
   }
@@ -349,6 +367,22 @@ export function resolveBranchOverride({
     branch,
     clear: false,
   });
+}
+
+/**
+ * Active stored branch override digest for `(baseSha, branch)`, validated
+ * against the installed policy, or null when no override is active. Used by
+ * `pre-push` and the GitHub PR watcher so attestation and outcome reuse match
+ * `runGate`'s exact override-compatibility contract.
+ */
+export async function activeBranchOverrideDigest(
+  paths,
+  { baseSha, branch, installedConfig = {}, now = Date.now(), removeCorrupt = true } = {},
+) {
+  if (!baseSha || !branch) return null;
+  const stored = await readBranchOverride(paths, { baseSha, branch }, { now, removeCorrupt });
+  if (!stored) return null;
+  return resolveBranchOverride({ stored, installedConfig, branch }).reviewOverrideDigest;
 }
 
 /** Sanitized, single-line summary safe for terminal output and PR comments. */

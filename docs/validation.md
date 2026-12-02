@@ -10,8 +10,10 @@ Deterministic tests cover (`overrides.test.ts`, `contract.test.ts`):
   forms of `--model` and `--effort`, rejecting bare `--model` unless a single provider is
   targeted, scoping bare `--effort` to `--provider` or `--model` targets, rejecting unsupported
   model/effort pairs (`max` on `gemini-4-neon`, `none`/`minimal` on `gpt-6.2-sol`, `xhigh` on
-  `claude-opus-4-6`), and uniformly overriding installed per-role `roles` and `maxEffort` for
-  overridden providers while keeping untouched providers' settings intact; installed policy
+  `claude-opus-4-6`), preserving installed `maxEffort` ceilings (raising them only when
+  `--effort` explicitly requests a higher valid effort, or clamping legacy Claude 4.6's
+  unsupported `xhigh` ceiling to `high`), and uniformly overriding installed per-role `roles`
+  for overridden providers while keeping untouched providers' settings intact; installed policy
   guardrails refusing single-provider overrides under `providers: "both"`, refusing provider
   switches under an explicit single-provider policy while permitting `--model`/`--effort` for
   that provider, and refusing incompatible stored branch overrides after policy tightening with
@@ -21,19 +23,26 @@ Deterministic tests cover (`overrides.test.ts`, `contract.test.ts`):
   requested provider subset, failing closed when any requested provider is missing, outdated,
   or held by a usage limit (never silently dropping a requested provider or falling back to an
   unrequested provider).
-- **Sticky `(baseSha, branch)` lifecycle and cache honesty (`gate.mjs`, `storage.mjs`,
+- **Sticky `(merge-base, branch)` lifecycle and cache honesty (`gate.mjs`, `storage.mjs`,
   `prepush.mjs`, `github.mjs`, `install.mjs`, `detach.mjs`, `cli.mjs`):** local-state
-  persistence in `branch-overrides/` (never modifying repository files), automatic inheritance
-  across follow-up commits, `pre-push` acceptance of overridden PASS attestations, `gateStatus`
-  `branchOverrides` reporting, GitHub PR watcher `syncPullRequests` inheritance and sanitized
-  PR comment output, isolation across other branches or moved `baseSha`, replacement semantics
-  when passing new flags, `--provider auto` clearing, invalidation of stale cached PASS
-  attestations, FAIL settlements (`settleSourceMismatch`), outcomes, and shard checkpoints
-  (`shardAssignmentDigest`) when the override changes without corrupting state on preflight
-  failure, side-effect-free `--dry-run`, one-shot detached-HEAD behavior without persistence,
-  `gate --detach` forwarding, and real `cli.mjs` flag parsing.
+  persistence in `branch-overrides/` (never modifying repository files, enforcing 30-day
+  expiration on both read and status listing, and recovering `.json.previous` backups in
+  `listBranchOverrides`), automatic inheritance across follow-up commits, `pre-push` acceptance
+  of matching overridden PASS attestations and refusal of stale PASS attestations from a
+  different or cleared override, `gateStatus` `branchOverrides` reporting, GitHub PR watcher
+  `syncPullRequests` inheritance, sanitized PR comment output, refusal of stale cached
+  PASS/FAIL outcomes from a different override, and discarding superseded in-flight watcher
+  verdicts when a concurrent CLI changes the branch override; isolation across other branches
+  or changed merge-bases, replacement semantics when passing new flags, `--provider auto`
+  clearing, invalidation of stale cached PASS attestations, FAIL settlements
+  (`settleSourceMismatch`), outcomes, follow-up ancestor bases (`selectFollowUpBase` forcing a
+  full review after an override change/clear), and shard checkpoints (`shardAssignmentDigest`)
+  without corrupting state on preflight failure; side-effect-free `--dry-run` (leaving
+  malformed override files untouched), one-shot detached-HEAD behavior without `--branch`
+  (preserving completed shard checkpoints across unchanged retries), `gate --detach` forwarding,
+  and real `cli.mjs` flag parsing.
 
-1,218 deterministic tests passed in 43 files on Windows on the development host,
+1,222 deterministic tests passed in 43 files on Windows on the development host,
 `pnpm verify:package` passed (`rove-sentinel@1.23.0`), and `markdownlint` reported 0 hits on
 all changed Markdown files.
 

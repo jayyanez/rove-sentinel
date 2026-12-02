@@ -139,9 +139,10 @@ changing `.rove-sentinel.json` or reinstalling policy, pass `--provider`,
 `gate --provider codex --model gpt-6.2-sol --effort xhigh`, or
 `gate --provider claude,codex`). Sentinel binds that override to the current
 `(merge-base, branch)` in local state across follow-up rounds, `git push`, and
-PR watcher syncs until the branch or base changes or `gate --provider auto`
-clears it, while enforcing the installed policy's provider guardrails and CLI
-compatibility checks. See
+PR watcher syncs (for up to 30 days) until the branch name or merge-base
+changes (new branch, rebase/merge onto a newer base) or `gate --provider auto`
+clears it, while enforcing the installed policy's provider guardrails, effort
+ceilings, and CLI compatibility checks. See
 [temporary provider and model overrides](usage.md#temporary-provider-and-model-overrides-for-a-pr).
 
 ## Check and apply a change

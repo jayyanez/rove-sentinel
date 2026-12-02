@@ -15,23 +15,27 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   (for example `claude,codex`), or `auto` to clear the override; optional `--model` (bare with a
   single targeted provider, or `provider:model` pairs); and optional `--effort` (bare or
   `provider:effort` pairs). Passing any override flag replaces the branch's prior temporary
-  override cleanly; `--dry-run` previews without mutating stored state; detached HEAD applies
-  one-shot without persisting.
+  override cleanly; `--dry-run` previews without modifying or deleting stored state; a detached
+  HEAD without `--branch` applies one-shot without persisting (supplying `--branch NAME`
+  persists under that branch name).
 - **Sticky `(merge-base, branch)` scope in local state only.** Overrides are persisted in
-  Sentinel's local state directory (`branch-overrides/`, bounded to 80 records / 30 days) — never
-  in repository files. Follow-up commits, `git push` reviews, and GitHub PR watcher syncs on the
-  exact same `(baseSha, branch)` automatically inherit the override for the duration of the PR;
-  starting a new branch, advancing the base branch, or running `gate --provider auto`
-  automatically returns to installed defaults.
+  Sentinel's local state directory (`branch-overrides/`, bounded to 80 records and expiring
+  after 30 days on read as well as prune) — never in repository files. Follow-up commits,
+  `git push` reviews, and GitHub PR watcher syncs on the exact same `(merge-base, branch)`
+  automatically inherit the override for the duration of the PR; starting a new branch,
+  creating/rebasing/merging a branch onto a newer base (changing the merge-base), or running
+  `gate --provider auto` automatically returns to installed defaults.
 - **Preserves installed policy guardrails and cache honesty.** Under `providers: "both"`,
   temporary overrides still require at least two providers; under an explicit single-provider
   policy, switching providers is refused while `--model`/`--effort` for that provider remain
-  allowed; explicit override provider sets never silently drop a requested provider or fall back
-  to unrequested providers on usage limits; model/effort and CLI version checks remain
-  fail-closed; and API billing remains blocked. Reports, attestations, `status`
+  allowed; installed `maxEffort` ceilings are preserved unless `--effort` explicitly requests
+  a higher valid effort; explicit override provider sets never silently drop a requested
+  provider or fall back to unrequested providers on usage limits; model/effort and CLI version
+  checks remain fail-closed; and API billing remains blocked. Reports, attestations, `status`
   (`branchOverrides`), terminal summaries, and sanitized PR comments visibly record the active
-  override, and changing the override invalidates stale cached PASS attestations, FAIL
-  settlements, outcomes, and shard checkpoints for that head.
+  override, and changing or clearing the override invalidates stale cached PASS attestations
+  (across `gate`, `pre-push`, and the PR watcher), FAIL settlements, PR outcomes, follow-up
+  ancestor bases, and shard checkpoints for a different override.
 
 ## 1.22.0 — Antigravity CLI provider and availability-aware default routing
 

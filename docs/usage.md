@@ -58,29 +58,38 @@ npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider au
 How temporary overrides work:
 
 - **PR/branch scope only, never in repository files.** Sentinel stores the
-  override strictly in its local state folder keyed by `(merge-base, branch)`.
-  Follow-up commits, `git push` reviews, and PR watcher syncs on that exact
-  `(merge-base, branch)` automatically inherit the override for the rest of the
-  PR. Starting a new branch, advancing the base branch, or running
-  `gate --provider auto` automatically returns to the installed policy defaults.
+  override strictly in its local state folder keyed by `(merge-base, branch)`
+  (expiring after 30 days). Follow-up commits, `git push` reviews, and PR
+  watcher syncs on that exact `(merge-base, branch)` automatically inherit the
+  override for the rest of the PR. Because the key is the branch name plus its
+  merge-base with the target branch, starting a new branch or branching from a
+  newer base automatically returns to installed defaults, while moving the
+  target branch alone leaves an open PR's merge-base (and override) unchanged;
+  rebasing or merging the newer target branch into the open PR changes the
+  merge-base and resets the override (rerun with `--provider ...` if you want
+  to keep it after rebasing or merging base), and `gate --provider auto` clears
+  it at any time.
 - **Replacement semantics.** Passing any of `--provider`, `--model`, or
   `--effort` replaces the branch's prior temporary override (it does not
   accumulate old flags). Running `gate` without those flags inherits the active
   branch override. On a detached HEAD without `--branch`, the override applies
-  one-shot only and is not persisted. `--dry-run` never modifies stored state.
+  one-shot only and is not persisted (passing `--branch NAME` persists under
+  that branch name). `--dry-run` never modifies or deletes stored state.
 - **Installed policy guardrails still apply.** Under `providers: "auto"`, any
   non-empty subset of `claude`, `antigravity`, and `codex` is permitted. Under
   `providers: "both"`, `--provider` must still select at least two providers.
   Under an explicit single-provider policy (for example `providers: "codex"`),
   `--provider` cannot switch to another provider, though `--model` and
-  `--effort` for that provider remain allowed. Explicit override provider sets
-  never fall back to unrequested providers on usage limits, and API billing
-  remains blocked.
+  `--effort` for that provider remain allowed. Installed `maxEffort` ceilings
+  are preserved unless `--effort` explicitly requests a higher valid effort.
+  Explicit override provider sets never fall back to unrequested providers on
+  usage limits, and API billing remains blocked.
 - **Visible and cache-safe.** Reports, attestations, `status`
   (`branchOverrides`), terminal summaries, and PR comments record the active
-  override. Changing the override invalidates stale cached PASS attestations,
-  settlements, and shard checkpoints for that head so the requested provider or
-  model actually runs.
+  override. Changing or clearing the override invalidates stale cached PASS
+  attestations (in `gate`, `pre-push`, and the PR watcher), FAIL settlements,
+  PR outcomes, and follow-up ancestor bases from a different override so the
+  entire branch diff is reviewed cleanly under the requested settings.
 - **Works with `--detach`.** `gate --detach` forwards `--provider`, `--model`,
   and `--effort` to the detached review process unchanged.
 

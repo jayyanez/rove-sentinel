@@ -384,7 +384,15 @@ export function branchOverrideFileName({ baseSha, branch }) {
   return `${hashText(JSON.stringify({ baseSha, branch }), 40)}.json`;
 }
 
-export async function readBranchOverride(paths, { baseSha, branch }) {
+function branchOverrideFresh(value, now) {
+  if (!value || value.schemaVersion !== 1) return false;
+  const updatedAtMs = Date.parse(value.updatedAt);
+  if (!Number.isFinite(updatedAtMs)) return false;
+  const age = now - updatedAtMs;
+  return age >= 0 && age <= LIMITS.retentionMs;
+}
+
+export async function readBranchOverride(paths, { baseSha, branch }, { now = Date.now(), removeCorrupt = true } = {}) {
   if (!baseSha || !branch) return null;
   const target = path.join(paths.branchOverrides, branchOverrideFileName({ baseSha, branch }));
   let value;
@@ -392,10 +400,14 @@ export async function readBranchOverride(paths, { baseSha, branch }) {
     value = await readJson(target);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    await removeStoredJson(target);
+    if (removeCorrupt) await removeStoredJson(target);
     return null;
   }
   if (!value || value.schemaVersion !== 1 || value.baseSha !== baseSha || value.branch !== branch) return null;
+  if (!branchOverrideFresh(value, now)) {
+    if (removeCorrupt) await removeStoredJson(target).catch(() => {});
+    return null;
+  }
   return value;
 }
 
@@ -426,7 +438,7 @@ export async function removeBranchOverride(paths, { baseSha, branch }) {
   await removeStoredJson(path.join(paths.branchOverrides, branchOverrideFileName({ baseSha, branch })));
 }
 
-export async function listBranchOverrides(paths) {
+export async function listBranchOverrides(paths, { now = Date.now() } = {}) {
   let entries;
   try {
     entries = await readdir(paths.branchOverrides, { withFileTypes: true });
@@ -435,15 +447,23 @@ export async function listBranchOverrides(paths) {
     throw error;
   }
   const records = [];
+  const visited = new Set();
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    if (!entry.isFile()) continue;
+    const primaryName = entry.name.endsWith('.json.previous')
+      ? entry.name.slice(0, -'.previous'.length)
+      : entry.name.endsWith('.json')
+        ? entry.name
+        : null;
+    if (!primaryName || visited.has(primaryName)) continue;
+    visited.add(primaryName);
     let value;
     try {
-      value = await readJson(path.join(paths.branchOverrides, entry.name));
+      value = await readJson(path.join(paths.branchOverrides, primaryName));
     } catch {
       continue;
     }
-    if (!value || value.schemaVersion !== 1 || typeof value.baseSha !== 'string' || typeof value.branch !== 'string') continue;
+    if (!branchOverrideFresh(value, now) || typeof value.baseSha !== 'string' || typeof value.branch !== 'string') continue;
     records.push({
       branch: value.branch,
       baseSha: value.baseSha,

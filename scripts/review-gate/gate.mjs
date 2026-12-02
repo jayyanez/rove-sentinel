@@ -1720,7 +1720,9 @@ async function runGateWithLease({
   });
   const isRestart = Boolean(providerFallback || accountFallback);
   const hasCliOverride = providerOverride !== undefined || modelOverride !== undefined || effortOverride !== undefined;
-  const storedOverride = branch ? await readBranchOverride(context.paths, { baseSha, branch }) : null;
+  const storedOverride = branch
+    ? await readBranchOverride(context.paths, { baseSha, branch }, { removeCorrupt: !dryRun })
+    : null;
   const resolvedOverride = resolveBranchOverride({
     cli: hasCliOverride ? { provider: providerOverride, model: modelOverride, effort: effortOverride } : null,
     stored: hasCliOverride ? null : storedOverride,
@@ -1739,7 +1741,7 @@ async function runGateWithLease({
       previousOverrideDigest = 'incompatible';
     }
   }
-  const overrideChanged = hasCliOverride && previousOverrideDigest !== resolvedOverride.reviewOverrideDigest;
+  const branchOverrideChanged = Boolean(branch) && hasCliOverride && previousOverrideDigest !== resolvedOverride.reviewOverrideDigest;
   const effectiveConfig = resolvedOverride.effectiveConfig;
   const reviewOverride = resolvedOverride.reviewOverride;
   const reviewOverrideDigest = resolvedOverride.reviewOverrideDigest;
@@ -1827,7 +1829,12 @@ async function runGateWithLease({
   if (lineageReviews.some((review) => review.headSha !== headSha)) {
     try {
       followUpBaseSha = await selectFollowUpBase(context.repoRoot, lineageReviews, headSha, {
-        reviewCheck: async (review) => Boolean(review.reportId && await readReport(context.paths, review.reportId)),
+        reviewCheck: async (review) => {
+          if (!review.reportId) return false;
+          const report = await readReport(context.paths, review.reportId);
+          if (!report) return false;
+          return (report.reviewOverrideDigest ?? null) === (reviewOverrideDigest ?? null);
+        },
       });
       if (followUpBaseSha) {
         followUpPatch = await readPatch(context.repoRoot, followUpBaseSha, headSha);
@@ -2047,7 +2054,7 @@ async function runGateWithLease({
     if (staleAttestation) {
       await removeAttestation(context.paths, identity);
     }
-    if (staleAttestation || overrideChanged) {
+    if (staleAttestation || branchOverrideChanged) {
       await removeShardCheckpoint(context.paths, identity);
       await removeOutcome(context.paths, identity);
     }
