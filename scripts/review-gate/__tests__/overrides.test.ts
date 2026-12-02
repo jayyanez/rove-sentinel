@@ -1,0 +1,804 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { reviewPolicySnapshot } from '../context.mjs';
+import { stripDetachFlags } from '../detach.mjs';
+import {
+  createGateContext,
+  formatGateResult,
+  runGate,
+  settleSourceMismatch,
+  shardAssignmentDigest,
+} from '../gate.mjs';
+import { renderGateComment, syncPullRequests } from '../github.mjs';
+import { gateStatus } from '../install.mjs';
+import { profileFor, selectProviders, validateModelClients } from '../modelSettings.mjs';
+import {
+  formatReviewOverride,
+  parseEffortOverride,
+  parseModelOverride,
+  parseProviderOverride,
+  resolveBranchOverride,
+} from '../overrides.mjs';
+import { runPrePush } from '../prepush.mjs';
+import {
+  attestationIdentity,
+  atomicWriteJson,
+  ensureState,
+  listBranchOverrides,
+  readAttestation,
+  readBranchOverride,
+  writeBranchOverride,
+} from '../storage.mjs';
+import { detectSubscriptions, providerHoldRefusal } from '../subscriptions.mjs';
+import { ProviderUsageLimitError, providerHoldRecord } from '../usageLimits.mjs';
+
+if (process.platform === 'win32') {
+  vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+}
+
+const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+const temporaryDirectories: string[] = [];
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+}
+
+async function makeRepository(branch = 'claude/override-feature') {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-repo-'));
+  temporaryDirectories.push(root);
+  await mkdir(path.join(root, 'docs', 'bugs'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'docs', 'shared-review-charter.md'), '# Charter\n');
+  await writeFile(path.join(root, 'docs', 'bugs', 'lessons.md'), '# Lessons\n');
+  await writeFile(path.join(root, 'src', 'app.ts'), 'export const value = 1;\n');
+  git(root, 'init', '-b', 'main');
+  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'remote', 'add', 'origin', 'https://github.com/example/sentinel-override-test.git');
+  git(root, 'add', '.');
+  git(root, 'commit', '-m', 'base');
+  const base = git(root, 'rev-parse', 'HEAD');
+  git(root, 'update-ref', 'refs/remotes/origin/main', base);
+  git(root, 'checkout', '-b', branch);
+  await writeFile(path.join(root, 'src', 'app.ts'), 'export const value = 2;\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '-m', 'first branch change');
+  const head = git(root, 'rev-parse', 'HEAD');
+  const policy = reviewPolicySnapshot({ charter: '# Charter\n', lessons: '# Lessons\n' });
+  return { root, base, head, branch, policy };
+}
+
+function runCli(args: string[]) {
+  return new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end();
+  });
+}
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((dir) => rm(dir, { force: true, recursive: true })));
+});
+
+describe('temporary override parsing, validation, and policy guardrails', () => {
+  it('parses single providers, multi-provider subsets, and auto clear canonically', () => {
+    expect(parseProviderOverride(undefined)).toEqual({ provided: false, clear: false, providers: null });
+    expect(parseProviderOverride('auto')).toEqual({ provided: true, clear: true, providers: null });
+    expect(parseProviderOverride('  CODEX  ')).toEqual({ provided: true, clear: false, providers: ['codex'] });
+    expect(parseProviderOverride('codex,claude')).toEqual({ provided: true, clear: false, providers: ['claude', 'codex'] });
+    expect(parseProviderOverride('codex,antigravity,claude')).toEqual({
+      provided: true, clear: false, providers: ['claude', 'antigravity', 'codex'],
+    });
+    expect(() => parseProviderOverride('')).toThrow(/non-empty/);
+    expect(() => parseProviderOverride('grok')).toThrow(/Invalid --provider/);
+    expect(() => parseProviderOverride('auto,codex')).toThrow(/cannot be combined/);
+    expect(() => parseProviderOverride('codex,codex')).toThrow(/Duplicate provider/);
+    expect(() => parseProviderOverride('codex,')).toThrow(/empty provider entry/);
+    expect(() => parseProviderOverride(false as unknown as string)).toThrow(/must be a string/);
+  });
+
+  it('parses bare and provider-qualified --model and --effort values', () => {
+    expect(parseModelOverride('gpt-6.1-sol', { targetProviders: ['codex'] })).toEqual({ codex: 'gpt-6.1-sol' });
+    expect(parseModelOverride('codex:gpt-6.1-sol', { targetProviders: ['claude', 'antigravity', 'codex'] }))
+      .toEqual({ codex: 'gpt-6.1-sol' });
+    expect(parseModelOverride('claude:claude-sonnet-5-5,codex:gpt-6.1-sol', { targetProviders: ['claude', 'codex'] }))
+      .toEqual({ claude: 'claude-sonnet-5-5', codex: 'gpt-6.1-sol' });
+    expect(() => parseModelOverride('gpt-6.1-sol', { targetProviders: ['claude', 'codex'] }))
+      .toThrow(/requires a single provider/);
+    expect(() => parseModelOverride('codex:a,codex:b', { targetProviders: ['codex'] }))
+      .toThrow(/Duplicate provider/);
+    expect(() => parseModelOverride('grok:x,codex:y', { targetProviders: ['codex'] }))
+      .toThrow(/Unknown provider/);
+
+    expect(parseEffortOverride('xhigh', { targetProviders: ['claude', 'codex'] }))
+      .toEqual({ claude: 'xhigh', codex: 'xhigh' });
+    expect(parseEffortOverride('claude:high,codex:xhigh', { targetProviders: ['claude', 'codex'] }))
+      .toEqual({ claude: 'high', codex: 'xhigh' });
+    expect(() => parseEffortOverride('grok:high', { targetProviders: ['codex'] }))
+      .toThrow(/Unknown provider/);
+  });
+
+  it('validates model/effort compatibility and replaces installed per-role settings for overridden providers', () => {
+    const installedConfig = {
+      providers: 'auto',
+      models: {
+        claude: { model: 'claude-opus-5-5', effort: 'high', roles: { coordinator: { effort: 'xhigh' } } },
+        codex: { model: 'gpt-6.2-sol', effort: 'high', maxEffort: 'high', roles: { coordinator: { model: 'gpt-6.1-sol', effort: 'medium' } } },
+      },
+    };
+    const resolved = resolveBranchOverride({
+      cli: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh' },
+      installedConfig,
+      branch: 'feat/test',
+    });
+    expect(resolved.active).toBe(true);
+    expect(resolved.effectiveProviderMode).toEqual(['codex']);
+    expect(profileFor('codex', 'Coordinator', resolved.effectiveConfig)).toMatchObject({
+      model: 'gpt-6.2-sol',
+      effort: 'xhigh',
+      maxEffort: 'xhigh',
+    });
+    // Untouched provider keeps its installed per-role config intact.
+    expect(profileFor('claude', 'Coordinator', resolved.effectiveConfig)).toMatchObject({
+      model: 'claude-opus-5-5',
+      effort: 'xhigh',
+    });
+
+    // Rejects unsupported efforts fail-closed.
+    expect(() => resolveBranchOverride({
+      cli: { provider: 'antigravity', effort: 'max' },
+      installedConfig: { providers: 'auto' },
+      branch: 'feat/test',
+    })).toThrow(/does not support max/);
+    expect(() => resolveBranchOverride({
+      cli: { provider: 'codex', effort: 'none' },
+      installedConfig: { providers: 'auto' },
+      branch: 'feat/test',
+    })).toThrow(/Invalid codex effort/);
+    expect(() => resolveBranchOverride({
+      cli: { provider: 'claude', model: 'claude-opus-4-6', effort: 'xhigh' },
+      installedConfig: { providers: 'auto' },
+      branch: 'feat/test',
+    })).toThrow(/does not support xhigh/);
+
+    // Bare --effort paired with qualified --model targets only that provider.
+    const modelScoped = resolveBranchOverride({
+      cli: { model: 'codex:gpt-6.2-sol', effort: 'max' },
+      installedConfig: { providers: 'auto' },
+      branch: 'feat/test',
+    });
+    expect(modelScoped.record).toEqual({ models: { codex: { model: 'gpt-6.2-sol', effort: 'max' } } });
+    expect(modelScoped.effectiveProviderMode).toBe('auto');
+  });
+
+  it('enforces installed provider guardrails on both CLI and stored overrides', () => {
+    // Installed `both` refuses single-provider override, accepts 2-provider subset.
+    expect(() => resolveBranchOverride({
+      cli: { provider: 'codex' },
+      installedConfig: { providers: 'both' },
+      branch: 'feat/both',
+    })).toThrow(/providers: "both".*cannot reduce/);
+    const twoOfThree = resolveBranchOverride({
+      cli: { provider: 'claude,codex' },
+      installedConfig: { providers: 'both' },
+      branch: 'feat/both',
+    });
+    expect(twoOfThree.effectiveProviderMode).toEqual(['claude', 'codex']);
+
+    // Installed single provider refuses switching providers, accepts model/effort for itself.
+    expect(() => resolveBranchOverride({
+      cli: { provider: 'claude' },
+      installedConfig: { providers: 'codex' },
+      branch: 'feat/codex',
+    })).toThrow(/providers: "codex".*cannot switch/);
+    expect(() => resolveBranchOverride({
+      cli: { model: 'claude:claude-opus-5-5' },
+      installedConfig: { providers: 'codex' },
+      branch: 'feat/codex',
+    })).toThrow(/not in the active provider set \(codex\)/);
+    const sameProviderModel = resolveBranchOverride({
+      cli: { model: 'gpt-6.1-sol', effort: 'xhigh' },
+      installedConfig: { providers: 'codex' },
+      branch: 'feat/codex',
+    });
+    expect(sameProviderModel.effectiveProviderMode).toBe('codex');
+    expect(sameProviderModel.record).toEqual({ models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } } });
+
+    // Tightened installed policy refuses a previously stored single-provider override with clear guidance.
+    expect(() => resolveBranchOverride({
+      stored: { providers: ['codex'] },
+      installedConfig: { providers: 'both' },
+      branch: 'feat/tightened',
+    })).toThrow(/incompatible with the installed policy.*--provider auto/);
+  });
+
+  it('formats concise sanitized override summaries', () => {
+    expect(formatReviewOverride({ providers: ['codex'] })).toBe('providers=codex');
+    expect(formatReviewOverride({
+      providers: ['claude', 'codex'],
+      models: { claude: { model: 'claude-sonnet-5-5' }, codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+    })).toBe('providers=claude,codex; claude=claude-sonnet-5-5, codex=gpt-6.1-sol (effort xhigh)');
+    expect(formatReviewOverride({ models: { codex: { effort: 'medium' } } })).toBe('codex=effort medium');
+  });
+});
+
+describe('explicit provider subset selection, client validation, and holds', () => {
+  it('selects and validates exact explicit provider subsets without silently dropping any provider', async () => {
+    expect(selectProviders(['claude', 'codex'], ['claude', 'antigravity', 'codex'])).toEqual(['claude', 'codex']);
+    expect(() => selectProviders(['claude', 'codex'], ['claude', 'antigravity']))
+      .toThrow(/claude,codex cannot be satisfied.*codex/);
+
+    const subs = {
+      selected: ['claude', 'codex'],
+      availability: {
+        claude: { available: true, version: '2.1.300 (Claude Code)' },
+        codex: { available: true, version: 'codex-cli 0.160.0' },
+      },
+    };
+    expect(() => validateModelClients({ providers: ['claude', 'codex'] }, subs))
+      .toThrow(/codex 0\.170\.0 or later is required for gpt-6\.2-sol/);
+
+    const limitHold = providerHoldRecord({ reason: 'usage-limit', message: 'usage limit reached' });
+    const failureHold = providerHoldRecord({ reason: 'provider-failure', message: 'failed' });
+    expect(providerHoldRefusal(['claude', 'codex'], { codex: limitHold }))
+      .toMatch(/Provider requirement claude,codex cannot be satisfied.*codex usage limit/);
+    expect(providerHoldRefusal(['claude', 'codex'], { antigravity: limitHold })).toBeNull();
+    expect(providerHoldRefusal(['claude', 'codex'], { codex: failureHold })).toBeNull();
+
+    // detectSubscriptions probes ONLY the explicit subset (never spawns agy).
+    const commands: string[] = [];
+    const run = vi.fn(async (command: string, args: string[]) => {
+      commands.push(command);
+      if (args[0] === '--version') {
+        return { code: 0, stdout: command === 'claude' ? '2.1.300 (Claude Code)\n' : 'codex-cli 0.175.0\n', stderr: '' };
+      }
+      if (command === 'claude') {
+        return { code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }), stderr: '' };
+      }
+      return { code: 0, stdout: 'Logged in using ChatGPT\n', stderr: '' };
+    });
+    const detected = await detectSubscriptions(process.cwd(), { mode: ['claude', 'codex'], run });
+    expect(detected.selected).toEqual(['claude', 'codex']);
+    expect(commands).not.toContain('agy');
+  });
+});
+
+describe('branch-scoped temporary overrides in runGate, pre-push, status, and PR comments', () => {
+  it('persists per (baseSha, branch), inherits on follow-ups, isolates other branches/bases, and clears on --provider auto', async () => {
+    const repo = await makeRepository('claude/override-lifecycle');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-state-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+
+    const observedModels: Array<{ provider: string; model: string; effort: string }> = [];
+    const reviewer = vi.fn(async ({ provider, roleIndex, bundle }) => {
+      const profile = profileFor(provider, 'Shard', bundle.modelConfig);
+      observedModels.push({ provider, model: profile.model, effort: profile.effort });
+      return { provider, roleIndex, summary: 'Reviewed cleanly', candidates: [] };
+    });
+    const baseOptions = {
+      repoRoot: repo.root,
+      stateRoot,
+      policy: repo.policy,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    };
+
+    // Round 1: set temporary override to Codex + custom model + xhigh.
+    const round1 = await runGate({
+      ...baseOptions,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      provider: 'codex',
+      model: 'gpt-6.1-sol',
+      effort: 'xhigh',
+    });
+    expect(round1.status).toBe('pass');
+    expect(round1.providerSelection).toEqual(['codex']);
+    expect(round1.modelSettings.codex).toMatchObject({ model: 'gpt-6.1-sol', effort: 'xhigh', maxEffort: 'xhigh' });
+    expect(round1.reviewOverride).toEqual({
+      scope: 'branch',
+      providers: ['codex'],
+      models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+    });
+    expect(observedModels.length).toBeGreaterThan(0);
+    expect(observedModels.every((entry) => entry.provider === 'codex' && entry.model === 'gpt-6.1-sol' && entry.effort === 'xhigh')).toBe(true);
+    expect(formatGateResult(round1)).toContain('Temporary branch override: providers=codex; codex=gpt-6.1-sol (effort xhigh)');
+    expect(renderGateComment(round1)).toContain('- Temporary branch override: providers\\=codex\\; codex\\=gpt\\-6\\.1\\-sol \\(effort xhigh\\)');
+    // Repository working tree remains completely clean (no config file written).
+    expect(git(repo.root, 'status', '--porcelain')).toBe('');
+
+    // Stored in local state and visible in gateStatus.
+    const stored = await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch });
+    expect(stored).toMatchObject({ providers: ['codex'], models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } } });
+    const status = await gateStatus(
+      { repoRoot: repo.root },
+      {
+        createContext: (root: string) => createGateContext(root, { stateRoot }),
+        run: async () => ({ code: 1, stdout: '', stderr: '' }),
+      },
+    );
+    expect(status.branchOverrides).toEqual([
+      expect.objectContaining({
+        branch: repo.branch,
+        baseSha: repo.base,
+        providers: ['codex'],
+        models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+      }),
+    ]);
+
+    // Pre-push accepts the PASS attestation written under the temporary branch override.
+    const pushOut: string[] = [];
+    const pushResult = await runPrePush({
+      repoRoot: repo.root,
+      stateRoot,
+      remoteName: 'origin',
+      input: `refs/heads/${repo.branch} ${repo.head} refs/heads/${repo.branch} ${'0'.repeat(40)}\n`,
+      output: (line: string) => pushOut.push(line),
+    });
+    expect(pushResult).toEqual({ reviewed: 1, bypassed: 0 });
+    expect(pushOut.join('\n')).toContain('Temporary branch override: providers=codex');
+
+    // Rerunning gate WITHOUT flags on the same head hits the cached exact-SHA PASS.
+    reviewer.mockClear();
+    const cached = await runGate({ ...baseOptions, base: repo.base, head: repo.head, branch: repo.branch });
+    expect(cached).toMatchObject({ cached: true, status: 'pass', providerSelection: ['codex'] });
+    expect(reviewer).not.toHaveBeenCalled();
+
+    // Round 2 (new commit on the SAME base + branch) WITHOUT flags automatically inherits Codex + gpt-6.1-sol + xhigh.
+    await writeFile(path.join(repo.root, 'src', 'app.ts'), 'export const value = 3;\n');
+    git(repo.root, 'add', '.');
+    git(repo.root, 'commit', '-m', 'follow-up commit');
+    const head2 = git(repo.root, 'rev-parse', 'HEAD');
+    observedModels.length = 0;
+    const round2 = await runGate({ ...baseOptions, base: repo.base, head: head2, branch: repo.branch });
+    expect(round2.status).toBe('pass');
+    expect(round2.providerSelection).toEqual(['codex']);
+    expect(observedModels.every((entry) => entry.provider === 'codex' && entry.model === 'gpt-6.1-sol' && entry.effort === 'xhigh')).toBe(true);
+
+    // Another branch off the SAME base does NOT inherit the override and uses defaults (antigravity for claude author).
+    git(repo.root, 'checkout', '-b', 'claude/other-pr', repo.base);
+    await writeFile(path.join(repo.root, 'src', 'app.ts'), 'export const value = 99;\n');
+    git(repo.root, 'add', '.');
+    git(repo.root, 'commit', '-m', 'other branch change');
+    const otherHead = git(repo.root, 'rev-parse', 'HEAD');
+    observedModels.length = 0;
+    const otherResult = await runGate({ ...baseOptions, base: repo.base, head: otherHead, branch: 'claude/other-pr' });
+    expect(otherResult.status).toBe('pass');
+    expect(otherResult.reviewOverride).toBeUndefined();
+    expect(otherResult.providerSelection).toEqual(['claude', 'antigravity', 'codex']);
+    expect(observedModels.some((entry) => entry.provider === 'antigravity' && entry.model === 'gemini-4-neon')).toBe(true);
+
+    // Moving `main` forward (new baseSha) with the SAME branch name automatically returns to defaults.
+    git(repo.root, 'checkout', 'main');
+    await writeFile(path.join(repo.root, 'src', 'main-advance.ts'), 'export const moved = true;\n');
+    git(repo.root, 'add', '.');
+    git(repo.root, 'commit', '-m', 'advance main');
+    const newBase = git(repo.root, 'rev-parse', 'HEAD');
+    git(repo.root, 'checkout', '-B', repo.branch, newBase);
+    await writeFile(path.join(repo.root, 'src', 'app.ts'), 'export const value = 100;\n');
+    git(repo.root, 'add', '.');
+    git(repo.root, 'commit', '-m', 'new PR on reused branch name');
+    const newBaseHead = git(repo.root, 'rev-parse', 'HEAD');
+    observedModels.length = 0;
+    const newBaseResult = await runGate({ ...baseOptions, base: newBase, head: newBaseHead, branch: repo.branch });
+    expect(newBaseResult.status).toBe('pass');
+    expect(newBaseResult.reviewOverride).toBeUndefined();
+    expect(observedModels.some((entry) => entry.provider === 'antigravity')).toBe(true);
+
+    // Passing a new override replaces the prior one completely (no leftover codex model/effort).
+    await writeBranchOverride(paths, { baseSha: newBase, branch: repo.branch }, {
+      providers: ['codex'],
+      models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+    });
+    const replaced = await runGate({
+      ...baseOptions,
+      base: newBase,
+      head: newBaseHead,
+      branch: repo.branch,
+      provider: 'claude',
+    });
+    expect(replaced.status).toBe('pass');
+    expect(replaced.providerSelection).toEqual(['claude']);
+    expect(replaced.reviewOverride).toEqual({ scope: 'branch', providers: ['claude'] });
+    expect(await readBranchOverride(paths, { baseSha: newBase, branch: repo.branch }))
+      .toMatchObject({ providers: ['claude'] });
+    expect((await readBranchOverride(paths, { baseSha: newBase, branch: repo.branch })).models).toBeUndefined();
+
+    // `--provider auto` clears the branch override and re-reviews under installed defaults.
+    observedModels.length = 0;
+    const cleared = await runGate({
+      ...baseOptions,
+      base: newBase,
+      head: newBaseHead,
+      branch: repo.branch,
+      provider: 'auto',
+    });
+    expect(cleared.status).toBe('pass');
+    expect(cleared.reviewOverride).toBeUndefined();
+    expect(await readBranchOverride(paths, { baseSha: newBase, branch: repo.branch })).toBeNull();
+    expect(observedModels.some((entry) => entry.provider === 'antigravity')).toBe(true);
+  });
+
+  it('invalidates cached PASS, settlement, and shard checkpoints when the override changes without corrupting state on preflight failure', async () => {
+    const repo = await makeRepository('claude/override-invalidation');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-cache-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+
+    const reviewer = vi.fn(async ({ provider, roleIndex }) => ({
+      provider,
+      roleIndex,
+      summary: 'Reviewed',
+      candidates: [],
+    }));
+    const baseOptions = {
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: repo.policy,
+      reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    };
+
+    // Initial default PASS (no override).
+    const defaultPass = await runGate({
+      ...baseOptions,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+    });
+    expect(defaultPass.status).toBe('pass');
+    const identity = attestationIdentity({
+      repository: defaultPass.identity.repository,
+      baseSha: repo.base,
+      headSha: repo.head,
+      policyDigest: repo.policy.policyDigest,
+    });
+
+    // Preflight failure when requesting an unavailable provider keeps the prior PASS and persists no broken override.
+    await expect(runGate({
+      ...baseOptions,
+      availableProviders: ['claude', 'antigravity'],
+      provider: 'codex',
+    })).rejects.toThrow(/codex cannot be satisfied/);
+    expect(await readAttestation(paths, identity)).toMatchObject({ status: 'pass' });
+    expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch })).toBeNull();
+
+    // Switching to Codex when Codex returns a verified P1 blocker does NOT return the cached default PASS
+    // and revokes the stale PASS attestation.
+    const failingReviewer = vi.fn(async ({ provider, roleIndex }) => ({
+      provider,
+      roleIndex,
+      summary: 'Found a real bug',
+      candidates: [{
+        id: `${provider}-${roleIndex}-0`,
+        priority: 'P1',
+        title: 'Broken value',
+        file: 'src/app.ts',
+        line: 1,
+        confidence: 95,
+        scenario: 'Exported constant is wrong',
+        evidence: 'src/app.ts:1',
+        reason: 'Must not equal 2',
+      }],
+    }));
+    const coordinator = vi.fn(async ({ candidates }) => ({
+      summary: 'Verified blocker',
+      findings: candidates.map((candidate: { id: string; priority: string; title: string; file: string; line: number; scenario: string; reason: string }) => ({
+        candidate_id: candidate.id,
+        disposition: 'verified',
+        priority: candidate.priority,
+        title: candidate.title,
+        file: candidate.file,
+        line: candidate.line,
+        scenario: candidate.scenario,
+        reason: candidate.reason,
+      })),
+    }));
+    const codexFail = await runGate({
+      ...baseOptions,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      provider: 'codex',
+      reviewer: failingReviewer,
+      coordinator,
+    });
+    expect(codexFail.status).toBe('fail');
+    expect(codexFail.providerSelection).toEqual(['codex']);
+    expect(await readAttestation(paths, identity)).toBeNull();
+
+    // Rerunning WITHOUT flags (inheriting Codex) settles from the Codex FAIL without invoking reviewers.
+    const settleReviewer = vi.fn(async () => {
+      throw new Error('reviewer must not run when settling under the same override');
+    });
+    const settled = await runGate({
+      ...baseOptions,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer: settleReviewer,
+      coordinator,
+    });
+    expect(settled.status).toBe('fail');
+    expect(settled.settledFrom?.reportId).toBe(codexFail.reportId);
+    expect(settleReviewer).not.toHaveBeenCalled();
+
+    // Switching override to Antigravity refuses to settle from the Codex FAIL and runs Antigravity afresh.
+    expect(settleSourceMismatch(codexFail, {
+      identity,
+      branch: repo.branch,
+      author: 'claude',
+      risk: codexFail.risk,
+      round: 'full',
+      followUpBaseSha: null,
+      reviewOverrideDigest: 'different-digest',
+    })).toMatch(/temporary provider\/model override differs/);
+
+    reviewer.mockClear();
+    const antigravityPass = await runGate({
+      ...baseOptions,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      provider: 'antigravity',
+      reviewer,
+    });
+    expect(antigravityPass.status).toBe('pass');
+    expect(antigravityPass.providerSelection).toEqual(['antigravity']);
+    expect(reviewer).toHaveBeenCalled();
+
+    // Shard assignment digest varies with reviewOverrideDigest.
+    const shard = { index: 0, kind: 'code', files: ['src/app.ts'], changedLines: 2, patch: '+const x = 1;\n' };
+    const digestA = shardAssignmentDigest({
+      shard, provider: 'codex', round: 'full', patchDigest: 'abc', reviewOverrideDigest: 'override-a',
+    });
+    const digestB = shardAssignmentDigest({
+      shard, provider: 'codex', round: 'full', patchDigest: 'abc', reviewOverrideDigest: 'override-b',
+    });
+    expect(digestA).not.toBe(digestB);
+  });
+
+  it('never falls back to an unrequested provider on usage limits under an explicit override', async () => {
+    const repo = await makeRepository('claude/override-no-fallback');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-limit-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+
+    const reviewer = vi.fn(async ({ provider }) => {
+      throw new ProviderUsageLimitError(provider, { message: 'usage limit reached' });
+    });
+    await expect(runGate({
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: repo.policy,
+      provider: 'codex',
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    })).rejects.toThrow(/explicit provider requirement codex does not fall back/);
+    expect(reviewer.mock.calls.every(([call]) => call.provider === 'codex')).toBe(true);
+  });
+
+  it('keeps --dry-run side-effect-free and detached HEAD overrides one-shot without persisting', async () => {
+    const repo = await makeRepository('claude/override-dryrun');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-dry-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+
+    const plan = await runGate({
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: repo.policy,
+      provider: 'codex',
+      model: 'gpt-6.1-sol',
+      effort: 'xhigh',
+      dryRun: true,
+    });
+    expect(plan.status).toBe('planned');
+    expect(plan.plan.reviewers).toEqual(['codex']);
+    expect(plan.reviewOverride).toMatchObject({ scope: 'branch', providers: ['codex'] });
+    expect(formatGateResult(plan)).toContain('Temporary branch override: providers=codex; codex=gpt-6.1-sol (effort xhigh).');
+    expect(await listBranchOverrides(paths)).toEqual([]);
+
+    // --dry-run --provider auto previews clearing without deleting an existing stored override.
+    await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { providers: ['codex'] });
+    const clearPlan = await runGate({
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: repo.policy,
+      provider: 'auto',
+      dryRun: true,
+    });
+    expect(clearPlan.reviewOverrideCleared).toBe(true);
+    expect(formatGateResult(clearPlan)).toContain('Clears temporary branch override');
+    expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch })).not.toBeNull();
+
+    // Detached HEAD applies one-shot only and writes nothing into branch-overrides.
+    const detachedStateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-detached-'));
+    temporaryDirectories.push(detachedStateRoot);
+    const detachedPaths = await ensureState(detachedStateRoot);
+    await atomicWriteJson(detachedPaths.policy, repo.policy);
+    const oneShot = await runGate({
+      repoRoot: repo.root,
+      stateRoot: detachedStateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: '',
+      policy: repo.policy,
+      provider: 'codex',
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer: async ({ provider, roleIndex }) => ({ provider, roleIndex, summary: 'OK', candidates: [] }),
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    });
+    expect(oneShot.status).toBe('pass');
+    expect(oneShot.reviewOverride).toEqual({ scope: 'one-shot', providers: ['codex'] });
+    expect(formatGateResult(oneShot)).toContain('Temporary one-shot override: providers=codex');
+    expect(await readdir(detachedPaths.branchOverrides)).toEqual([]);
+  });
+
+  it('forwards --provider, --model, and --effort through gate --detach and CLI argument parsing', async () => {
+    expect(stripDetachFlags([
+      '--detach',
+      '--provider', 'claude,codex',
+      '--model', 'codex:gpt-6.1-sol',
+      '--effort', 'xhigh',
+      '--log', 'out.log',
+      '--base', 'origin/main',
+    ])).toEqual([
+      '--provider', 'claude,codex',
+      '--model', 'codex:gpt-6.1-sol',
+      '--effort', 'xhigh',
+      '--base', 'origin/main',
+    ]);
+
+    const repo = await makeRepository('claude/override-cli');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-cli-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+
+    const cliResult = await runCli([
+      'gate',
+      '--repo', repo.root,
+      '--state-root', stateRoot,
+      '--base', repo.base,
+      '--head', repo.head,
+      '--branch', repo.branch,
+      '--provider', 'codex',
+      '--model', 'gpt-6.1-sol',
+      '--effort', 'xhigh',
+      '--dry-run',
+      '--json',
+    ]);
+    expect(cliResult.code).toBe(0);
+    const parsed = JSON.parse(cliResult.stdout);
+    expect(parsed.status).toBe('planned');
+    expect(parsed.providerSelection).toEqual(['codex']);
+    expect(parsed.modelSettings.codex).toMatchObject({ model: 'gpt-6.1-sol', effort: 'xhigh', maxEffort: 'xhigh' });
+    expect(parsed.reviewOverride).toEqual({
+      scope: 'branch',
+      providers: ['codex'],
+      models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+    });
+  });
+
+  it('inherits the stored branch override during GitHub PR watcher sync and publishes it in the PR comment', async () => {
+    const repo = await makeRepository('claude/override-pr-sync');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-gh-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await atomicWriteJson(paths.policy, repo.policy);
+    await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, {
+      providers: ['claude', 'codex'],
+      models: { codex: { model: 'gpt-6.1-sol', effort: 'xhigh' } },
+    });
+
+    const context = {
+      ...(await createGateContext(repo.root, { stateRoot })),
+      policy: repo.policy,
+    };
+    const publishedBodies: string[] = [];
+    const seenProviders: string[] = [];
+    const outcomes = await syncPullRequests({
+      context,
+      listPullRequests: async () => [{
+        number: 77,
+        headRefOid: repo.head,
+        baseRefOid: repo.base,
+        headRefName: repo.branch,
+        baseRefName: 'main',
+        isDraft: false,
+        isCrossRepository: false,
+        title: 'Test temporary override',
+        body: '',
+        author: { login: 'example' },
+      }],
+      ensureCommit: async () => {},
+      resolveMergeBase: async () => repo.base,
+      runGate: async (opts: Record<string, unknown>) => runGate({
+        ...opts,
+        policy: repo.policy,
+        availableProviders: ['claude', 'antigravity', 'codex'],
+        reviewer: async ({ provider, roleIndex }: { provider: string; roleIndex: number }) => {
+          seenProviders.push(provider);
+          return { provider, roleIndex, summary: 'OK', candidates: [] };
+        },
+        scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+        deterministicLanes: async () => ({ lanes: [], findings: [] }),
+      }),
+      publish: async (_root: string, _slug: string, _pr: number, result: Record<string, unknown>) => {
+        publishedBodies.push(renderGateComment(result));
+        return { changed: true, commentId: 1 };
+      },
+    });
+    expect(outcomes).toEqual([{ pr: 77, status: 'pass', published: true }]);
+    expect(seenProviders.length).toBeGreaterThan(0);
+    expect(seenProviders.every((provider) => provider === 'claude' || provider === 'codex')).toBe(true);
+    expect(seenProviders).not.toContain('antigravity');
+    expect(publishedBodies[0]).toContain('- Selected providers: claude, codex');
+    expect(publishedBodies[0]).toContain('Temporary branch override: providers\\=claude\\,codex\\; codex\\=gpt\\-6\\.1\\-sol \\(effort xhigh\\)');
+  });
+
+  it('recovers cleanly with --provider auto when a stored branch override conflicts with a newly tightened installed policy', async () => {
+    const repo = await makeRepository('claude/override-tighten-recover');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-tighten-'));
+    temporaryDirectories.push(stateRoot);
+    const paths = await ensureState(stateRoot);
+    await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { providers: ['codex'] });
+    const strictPolicy = reviewPolicySnapshot({
+      charter: '# Charter\n',
+      lessons: '# Lessons\n',
+      config: { providers: 'both' },
+    });
+    await atomicWriteJson(paths.policy, strictPolicy);
+
+    const reviewer = vi.fn(async ({ provider, roleIndex }) => ({ provider, roleIndex, summary: 'OK', candidates: [] }));
+    const common = {
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: strictPolicy,
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    };
+
+    await expect(runGate(common)).rejects.toThrow(/incompatible with the installed policy.*--provider auto/);
+    const recovered = await runGate({ ...common, provider: 'auto' });
+    expect(recovered.status).toBe('pass');
+    expect(recovered.reviewOverride).toBeUndefined();
+    expect(recovered.providerSelection).toEqual(['claude', 'antigravity', 'codex']);
+    expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch })).toBeNull();
+  });
+});

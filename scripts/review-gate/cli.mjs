@@ -47,7 +47,7 @@ import { runPrePush } from './prepush.mjs';
 function parseArgs(args) {
   const options = {};
   const positional = [];
-  const valueFlags = new Set(['base', 'head', 'branch', 'author', 'risk', 'native-evidence', 'repo', 'reason', 'state-root', 'ref-type', 'finding', 'report', 'pr', 'heading', 'log', 'accounts', 'config', 'intent']);
+  const valueFlags = new Set(['base', 'head', 'branch', 'author', 'risk', 'provider', 'model', 'effort', 'native-evidence', 'repo', 'reason', 'state-root', 'ref-type', 'finding', 'report', 'pr', 'heading', 'log', 'accounts', 'config', 'intent']);
   const freeformValueFlags = new Set(['intent', 'reason', 'native-evidence', 'heading']);
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
@@ -318,6 +318,9 @@ async function main() {
       branch: options.branch,
       author: options.author,
       risk: options.risk,
+      provider: options.provider,
+      model: options.model,
+      effort: options.effort,
       nativeEvidence: options['native-evidence'],
       prIntent: options.intent,
       stateRoot: options['state-root'],

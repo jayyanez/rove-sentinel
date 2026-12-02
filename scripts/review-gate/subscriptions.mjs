@@ -1,10 +1,11 @@
 import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, processTreeCleanupFailureCode } from './process.mjs';
-import { PROVIDERS, providerCommand, selectProviders } from './modelSettings.mjs';
+import { PROVIDERS, formatProviderMode, isExplicitProviderSubset, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
 
 /** The providers a requirement asks for, less any a restart dropped. */
 function wantedProviders(mode, exclude = []) {
+  if (isExplicitProviderSubset(mode)) return PROVIDERS.filter((provider) => mode.includes(provider));
   return PROVIDERS.includes(mode) ? [mode] : PROVIDERS.filter((provider) => !exclude.includes(provider));
 }
 
@@ -12,7 +13,7 @@ function wantedProviders(mode, exclude = []) {
  * Why a review cannot start because of provider holds, or null. `auto`
  * leaves a held provider out, and fails only when every candidate is held
  * for its usage limit; `both` fails when holds leave fewer than two
- * candidates; a single explicit provider refuses immediately.
+ * candidates; an explicit provider or subset refuses immediately.
  */
 export function providerHoldRefusal(mode, holds = {}, candidates = wantedProviders(mode)) {
   const held = heldProviders(mode, candidates, holds);
@@ -24,7 +25,7 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
       : null;
   }
   if (mode === 'both' && candidates.length - held.length >= 2) return null;
-  return `Provider requirement ${mode} cannot be satisfied: ${reasons}. Sentinel does not fall back to another provider under an explicit requirement; rerun after that time, or with --force to try again now.`;
+  return `Provider requirement ${formatProviderMode(mode)} cannot be satisfied: ${reasons}. Sentinel does not fall back to another provider under an explicit requirement; rerun after that time, or with --force to try again now.`;
 }
 
 /**

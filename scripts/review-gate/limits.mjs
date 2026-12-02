@@ -1,7 +1,7 @@
 import { GATE_VERSION, LIMITS, PROVIDER_PROFILE } from './constants.mjs';
 import { ANTIGRAVITY_MIN_CLIENT, CODEX_MODEL_CLIENTS } from './modelSettings.mjs';
 
-// What this engine version accepts and where it stops (1.22.0), from the
+// What this engine version accepts and where it stops (1.23.0), from the
 // limits it enforces, so an agent in a consuming project can ask the
 // installed engine (`rove-sentinel limits`) instead of carrying a rule it
 // learned from an earlier version. Every release reviews this file: the
@@ -83,7 +83,12 @@ export function sentinelLimits() {
       {
         id: 'settle',
         limit: 'no reviewer',
-        text: 'A rerun of a head whose round ended in a FAIL, after a deferral or with nothing changed, settles from that round while its report and its follow-up base\'s report are kept: no provider is selected or runs, its verdicts stand, the deferrals recorded since apply and the deterministic lanes run again. It is reviewed again when the round waits for native evidence, a deferral the round applied is no longer recorded, a recorded deferral follows a renamed file, a lane with hits in the round cannot run to completion, or the rerun states another --intent; gate --dry-run says whether a rerun can settle (the lanes and the records are checked again when it runs), and gate --force reviews the head afresh.',
+        text: 'A rerun of a head whose round ended in a FAIL, after a deferral or with nothing changed, settles from that round while its report and its follow-up base\'s report are kept: no provider is selected or runs, its verdicts stand, the deferrals recorded since apply and the deterministic lanes run again. It is reviewed again when the round waits for native evidence, a deferral the round applied is no longer recorded, a recorded deferral follows a renamed file, a lane with hits in the round cannot run to completion, the rerun states another --intent, or the rerun changes the temporary --provider/--model/--effort override; gate --dry-run says whether a rerun can settle (the lanes and the records are checked again when it runs), and gate --force reviews the head afresh.',
+      },
+      {
+        id: 'branch-override',
+        limit: 'base + branch',
+        text: 'gate --provider <auto|claude|antigravity|codex|p1,p2[,p3]>, --model <MODEL|provider:MODEL[,...]>, and --effort <LEVEL|provider:LEVEL[,...]> temporarily override the review providers, models, and effort for the current branch and merge-base in local Sentinel state only — never in repository files and never as the project\'s new default. Follow-up rounds, pre-push reviews, and PR watcher syncs on the same (base, branch) inherit the override automatically until a new branch starts, the base moves, or gate --provider auto clears it (passing any override flag replaces the prior branch override; --dry-run previews without saving; detached HEAD applies one-shot only). Installed policy guardrails still bind every override: providers: "both" still requires at least two providers, an explicit single-provider policy refuses switching providers, explicit override sets do not fall back to unrequested providers on usage limits, and model/effort/CLI checks remain fail-closed. status lists active branch overrides.',
       },
       {
         id: 'provider-fallback',
@@ -181,6 +186,11 @@ export function sentinelLimits() {
         rule: 'Run install from an elevated shell on Windows',
         unnecessarySince: '1.16.1',
         why: 'The watcher\'s task names its own user, so a limited token may create and replace it. A task already registered from an elevated shell stays an administrator\'s.',
+      },
+      {
+        rule: 'Edit .rove-sentinel.json and reinstall policy just to review one PR with a different provider or model',
+        unnecessarySince: '1.23.0',
+        why: 'gate --provider, --model, and --effort apply temporarily to the current (base, branch) in local state across follow-up rounds, pre-push, and PR watcher syncs without changing repository files or defaults; gate --provider auto clears the override.',
       },
     ],
   };

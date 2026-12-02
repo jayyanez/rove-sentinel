@@ -134,8 +134,22 @@ export function providerProfiles(provider, config = {}) {
   return [...seen.values()];
 }
 
+export function isExplicitProviderSubset(mode) {
+  return Array.isArray(mode)
+    && mode.length > 0
+    && mode.every((provider) => PROVIDERS.includes(provider))
+    && new Set(mode).size === mode.length;
+}
+
+export function formatProviderMode(mode) {
+  return Array.isArray(mode) ? mode.join(',') : String(mode);
+}
+
 export function selectProviders(mode = 'auto', available = PROVIDERS) {
-  if (!['auto', 'both', ...PROVIDERS].includes(mode)) throw new Error(`Invalid provider requirement: ${mode}`);
+  const explicitSubset = isExplicitProviderSubset(mode);
+  if (!explicitSubset && !['auto', 'both', ...PROVIDERS].includes(mode)) {
+    throw new Error(`Invalid provider requirement: ${formatProviderMode(mode)}`);
+  }
   if (!Array.isArray(available) || available.some((provider) => !PROVIDERS.includes(provider))) throw new Error('Invalid available provider set.');
   const present = PROVIDERS.filter((provider) => available.includes(provider));
   if (mode === 'auto') {
@@ -149,6 +163,14 @@ export function selectProviders(mode = 'auto', available = PROVIDERS) {
       throw new Error('Provider requirement both cannot be satisfied; install and authenticate at least two native Claude Code, Antigravity, or Codex CLIs.');
     }
     return present;
+  }
+  if (explicitSubset) {
+    const required = PROVIDERS.filter((provider) => mode.includes(provider));
+    const missing = required.filter((provider) => !available.includes(provider));
+    if (missing.length) {
+      throw new Error(`Provider requirement ${required.join(',')} cannot be satisfied; install and authenticate ${missing.join(' and ')}.`);
+    }
+    return required;
   }
   if (!available.includes(mode)) {
     throw new Error(`Provider requirement ${mode} cannot be satisfied; install and authenticate ${mode}.`);
@@ -199,7 +221,9 @@ export function validateModelClients(config, subscriptions) {
     ? compatible.length >= 1
     : mode === 'both'
       ? compatible.length >= 2
-      : compatible.includes(mode);
+      : isExplicitProviderSubset(mode)
+        ? mode.every((provider) => compatible.includes(provider))
+        : compatible.includes(mode);
   if (!satisfied) {
     throw new Error(incompatible.map((entry) => entry.error).join(' '));
   }

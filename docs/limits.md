@@ -1,6 +1,6 @@
 # What Sentinel accepts, and where it stops
 
-**Engine version:** 1.22.0
+**Engine version:** 1.23.0
 
 Every release updates this page. A limit or a workaround written down under an
 earlier version may no longer apply: Sentinel's limits come from the engine
@@ -28,7 +28,7 @@ needed.
 When a review still fails, read the report's own account of why
 ([troubleshooting](troubleshooting.md)) rather than a rule from memory.
 
-## Limits of 1.22.0
+## Limits of 1.23.0
 
 | Area | Limit | What happens past it |
 | --- | --- | --- |
@@ -45,7 +45,8 @@ When a review still fails, read the report's own account of why
 | Pre-push input | Git's ref list for one push: 4 MiB | The push is refused |
 | Repair rounds | 6 reviewed heads on one base; 2 blocking late discoveries | Eligible P2 findings become deferrable with a reason; P0/P1 always block |
 | Rerun after a fail-closed round | Completed shards kept 24 hours for the exact head | Older ones are reviewed again |
-| Rerun of a head whose round ended in a FAIL | Settles from that round while its report and its follow-up base's report are kept (50 reports) | No provider is selected or runs: its verdicts stand, the deferrals recorded since apply and the lanes run again. It is reviewed afresh when the round waits for native evidence, a deferral the round applied is no longer recorded, a recorded deferral follows a renamed file, a lane with hits in the round cannot run to completion, the rerun states another `--intent`, either report is pruned, or under `gate --force`; `gate --dry-run` says whether a rerun can settle; the lanes and the records are checked again when it runs |
+| Rerun of a head whose round ended in a FAIL | Settles from that round while its report and its follow-up base's report are kept (50 reports) | No provider is selected or runs: its verdicts stand, the deferrals recorded since apply and the lanes run again. It is reviewed afresh when the round waits for native evidence, a deferral the round applied is no longer recorded, a recorded deferral follows a renamed file, a lane with hits in the round cannot run to completion, the rerun states another `--intent`, the rerun changes the temporary `--provider`/`--model`/`--effort` override, either report is pruned, or under `gate --force`; `gate --dry-run` says whether a rerun can settle; the lanes and the records are checked again when it runs |
+| Temporary PR/branch overrides (`--provider`, `--model`, `--effort`) | Scoped to `(base, branch)` in local state only (80 retained records, 30 days) | Applies automatically across follow-up rounds, `git push`, and PR watcher syncs until a new branch starts, the base moves, or `gate --provider auto` clears it (passing any override flag replaces the prior branch override; `--dry-run` previews without saving; detached HEAD applies one-shot only). Installed policy guardrails still bind every override: `providers: "both"` still requires at least two providers, an explicit single-provider policy refuses switching providers, explicit override sets do not fall back to unrequested providers on usage limits, and model/effort/CLI checks remain fail-closed ([usage](usage.md#temporary-provider-and-model-overrides-for-a-pr)) |
 | A provider that fails a round, or reports its usage limit | One restart per review. Held out of `auto` reviews for 1 hour after a failure; until the reported reset after a usage limit (1 hour when none could be read, at most 8 days) | Under `auto` the review restarts once without it; a second failure fails closed. Under `both`, `claude`, `antigravity`, or `codex`, an active round that hits a usage limit never falls back to another provider (configured accounts of that provider still rotate first), and a recorded hold refuses new reviews whenever it leaves the requirement unsatisfied (fewer than two providers for `both`, or the named provider) until the reset |
 | Local installation (`install --local`) | Its hook is in Git's own hooks folder, which Git runs only while `core.hooksPath` is unset, on a file system with hard links | `install --local` refuses while `core.hooksPath` is set or another pre-push hook is there, and preserves both; it refuses a Git directory without hard links before changing anything. See [installation](installation.md#install-without-changing-the-repository) |
 | Codex CLI for the default model | 0.170.0 or later for GPT-6.2 Sol, the default from 1.20.0 (0.159.0 for GPT-6.1 Sol) | Under `auto` or `both`, an incompatible Codex CLI is filtered out (recording its version error) when the remaining compatible providers still satisfy the requirement; otherwise the review or `doctor` refuses before model work, naming the version. No other model is chosen. Update Codex, or pin a model it supports ([models](models.md#client-compatibility)) |
@@ -73,10 +74,11 @@ The exact values are in `scripts/review-gate/constants.mjs`; the
 | List provider processes by hand before resuming after a safety pause, and start the watcher's scheduled task by hand after `recover` | 1.20.1 | `repair` checks for processes left by this repository's reviews and resumes when none remain, except a pause from an engine before 1.20.1, which records no kind: that one it leaves to `resume`, on a person's word; `recover` and `resume` start the watcher as install does |
 | Delete a `download.lock` or queue lock left by a process that is gone | 1.20.1 | A download removes a store lock whose owner is provably gone, and `repair` removes a dead submitter's queue lock |
 | Run `install` from an elevated shell on Windows | 1.16.1 | The watcher's task names its own user, so a limited token may create and replace it. A task already registered from an elevated shell stays an administrator's |
+| Edit `.rove-sentinel.json` and reinstall policy just to review one PR with a different provider or model | 1.23.0 | `gate --provider`, `--model`, and `--effort` apply temporarily to the current `(base, branch)` in local state across follow-up rounds, `git push`, and PR watcher syncs without changing repository files or defaults; `gate --provider auto` clears the override |
 
 ## Limits that remain
 
-These are real in 1.22.0; work within them rather than around them.
+These are real in 1.23.0; work within them rather than around them.
 
 - The 8 MiB patch bound has no setting. Measure a long branch before it
   approaches the bound. In PowerShell:

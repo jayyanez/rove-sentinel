@@ -1,7 +1,7 @@
 # Rove Sentinel review charter
 
 **Charter version:** 1.9.0
-**Gate version:** 1.22.0
+**Gate version:** 1.23.0
 
 Review the exact committed diff for concrete, actionable defects. Explain the
 trigger, resulting behavior, and affected location. Do not invent findings to
@@ -68,7 +68,11 @@ review provider. Fresh adjudication uses the configured routing; it is not
 always an opposing-model call. With one provider, preserve role counts and
 adjudicate in fresh contexts. Record the lack of cross-model diversity. Never
 silently drop a selected provider after failure or change the installed
-model/effort profile. One requested escalation to the installed effort ceiling
+model/effort profile. Temporary branch-scoped CLI overrides (`--provider`,
+`--model`, `--effort`) stay in local state for one `(base, branch)` without
+altering repository files or defaults, remain bounded by installed provider
+guardrails, and are recorded visibly in reports, attestations, and PR comments.
+One requested escalation to the installed effort ceiling
 is allowed; incomplete output cannot attest.
 
 ## Project rules

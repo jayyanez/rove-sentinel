@@ -2,6 +2,7 @@ import { COMMENT_MARKER, LIMITS } from './constants.mjs';
 import { ensureCommitAvailable, inferAuthor, mergeBase, repoSlugFromRemote } from './git.mjs';
 import { applyRecordedDeferrals } from './dispositions.mjs';
 import { processTreeCleanupFailureCode, providerCleanupFailureRecord, runProcess, safetyPauseReason } from './process.mjs';
+import { formatReviewOverride } from './overrides.mjs';
 import { formatProviderFallback } from './usageLimits.mjs';
 import {
   attestationIdentity,
@@ -103,6 +104,7 @@ function compactOutcomeResult(result) {
     lineage: result.lineage,
     reportId: result.reportId,
     ...(result.providerSelection ? { providerSelection: result.providerSelection } : {}),
+    ...(result.reviewOverride ? { reviewOverride: result.reviewOverride } : {}),
     ...(result.providerFallback ? { providerFallback: result.providerFallback } : {}),
     // Review account labels, never their folders.
     ...(result.accounts ? { accounts: result.accounts } : {}),
@@ -225,6 +227,7 @@ export function renderGateComment(result) {
     `- Risk: ${result.risk || 'unknown'}`,
     `- Gate: ${identity.gateVersion || 'unknown'} / charter ${identity.charterVersion || 'unknown'}`,
     ...(result.providerSelection?.length ? [`- Selected providers: ${result.providerSelection.join(', ')}${result.providerSelection.length === 1 ? ' (single-provider review; no cross-model diversity)' : ''}`] : []),
+    ...(result.reviewOverride ? [`- Temporary ${result.reviewOverride.scope === 'one-shot' ? 'one-shot' : 'branch'} override: ${githubText(formatReviewOverride(result.reviewOverride), 300)}`] : []),
     ...(result.providerFallback?.dropped?.length ? [`- ${githubText(formatProviderFallback(result.providerFallback), 300)}`] : []),
     // No account line (1.21.1): a comment is as public as its repository, and
     // the accounts a person reviews with are their own setup. The local

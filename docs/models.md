@@ -131,6 +131,19 @@ identifiers make selection reproducible. Aliases such as `opus` may change at
 the provider; use them only if you intend to follow that alias. Models offered
 by the OpenAI API are not necessarily available with ChatGPT CLI sign-in.
 
+### Temporary overrides for a single PR
+
+When you want a different provider, model, or effort for **one PR only** without
+changing `.rove-sentinel.json` or reinstalling policy, pass `--provider`,
+`--model`, and/or `--effort` to `rove-sentinel gate` (for example
+`gate --provider codex --model gpt-6.2-sol --effort xhigh`, or
+`gate --provider claude,codex`). Sentinel binds that override to the current
+`(merge-base, branch)` in local state across follow-up rounds, `git push`, and
+PR watcher syncs until the branch or base changes or `gate --provider auto`
+clears it, while enforcing the installed policy's provider guardrails and CLI
+compatibility checks. See
+[temporary provider and model overrides](usage.md#temporary-provider-and-model-overrides-for-a-pr).
+
 ## Check and apply a change
 
 1. Edit and review the configuration on a branch. Its proposed settings cannot
