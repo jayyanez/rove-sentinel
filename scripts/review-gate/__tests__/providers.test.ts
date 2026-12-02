@@ -729,16 +729,33 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
     }, { platform: 'linux' });
     expect(syntheticSsh.SSH_CONNECTION).toBeUndefined();
 
-    // Windows always strips SSH_* so `agy` reads Windows Credential Manager
-    // consistently across local terminals, SSH sessions, and the watcher.
+    // Windows always strips SSH_* and mixed-case credentials/harness keys so
+    // `agy` reads Windows Credential Manager consistently and no secret leaks.
     const windowsSsh = antigravityEnvironment({
-      SSH_CONNECTION: '203.0.113.10 54321 203.0.113.20 22',
-      SSH_CLIENT: '203.0.113.10 54321 22',
+      Ssh_Connection: '203.0.113.10 54321 203.0.113.20 22',
+      ssh_client: '203.0.113.10 54321 22',
       SSH_TTY: '/dev/pts/0',
+      Gemini_Api_Key: 'mixed-case-secret',
+      Google_Api_Key: 'mixed-case-google',
+      Google_Gemini_Base_Url: 'https://proxy.example.com',
+      Agy_Adc_Auth: '1',
+      Antigravity_Agent: '1',
+      Gemini_Home: 'C:\\isolated\\gemini',
+      agy_cli_disable_auto_update: 'false',
+      Safe: 'kept',
     }, { platform: 'win32' });
-    expect(windowsSsh.SSH_CONNECTION).toBeUndefined();
-    expect(windowsSsh.SSH_CLIENT).toBeUndefined();
-    expect(windowsSsh.SSH_TTY).toBeUndefined();
+    expect(windowsSsh).toEqual({
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      Safe: 'kept',
+    });
+
+    const mixedBilling = subscriptionEnvironment({
+      Anthropic_Api_Key: 'a',
+      Openai_Api_Key: 'o',
+      Gemini_Api_Key: 'g',
+      Safe: 'kept',
+    }, { platform: 'win32' });
+    expect(mixedBilling).toEqual({ Safe: 'kept' });
   });
 
   it('builds headless stream-json and one-shot json CLI invocations', () => {
@@ -785,6 +802,7 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
     expect(parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', structured_output: answer }))).toEqual(answer);
     expect(parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', response: JSON.stringify(answer) }))).toEqual(answer);
     const stream = [
+      'diagnostic line before NDJSON',
       JSON.stringify({ event: 'step', step: { type: 'thinking' } }),
       JSON.stringify({ event: 'assistant', message: { content: 'Checking...' } }),
       JSON.stringify({ event: 'result', result: { status: 'SUCCESS', structured_output: answer } }),
@@ -793,6 +811,9 @@ describe('Antigravity CLI provider adapter (1.22.0)', () => {
     expect(() => parseAntigravityOutput('')).toThrow(/empty output/);
     expect(() => parseAntigravityOutput(JSON.stringify({ event: 'step' }))).toThrow(/no terminal result envelope/);
     expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS' }))).toThrow(/no structured output/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: null, error: 'failed', structured_output: answer }))).toThrow(/unknown status: failed/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ structured_output: answer }))).toThrow(/unknown status/);
+    expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', error: 'partial failure', structured_output: answer }))).toThrow(/SUCCESS: partial failure/);
     expect(() => parseAntigravityOutput(JSON.stringify({ status: 'SUCCESS', finished_reason: 'max_turns', structured_output: answer }))).toThrow(/did not complete: max_turns/);
     let captured: unknown = null;
     try {

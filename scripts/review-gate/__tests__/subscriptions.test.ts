@@ -68,7 +68,16 @@ describe('available subscription providers', () => {
     await expect(detectSubscriptions('repo', { run: probe(['codex'], 'Not logged in using ChatGPT'), env })).rejects.toThrow(/ChatGPT/);
     await expect(detectSubscriptions('repo', { run: probe(['claude'], '{}'), env })).rejects.toThrow(/unexpected shape/);
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], 'not json'), env })).rejects.toThrow(/invalid JSON/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{}'), env })).rejects.toThrow(/unexpected shape/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '[]'), env })).rejects.toThrow(/unexpected shape/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"SUCCESS"}'), env })).rejects.toThrow(/unexpected shape/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"quotas":[]}'), env })).rejects.toThrow(/unexpected shape/);
+    await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"PENDING"}'), env })).rejects.toThrow(/status PENDING/);
     await expect(detectSubscriptions('repo', { run: probe(['antigravity'], '{"status":"ERROR","error":"Please sign in"}'), env })).rejects.toThrow(/Please sign in/);
+    await expect(detectSubscriptions('repo', {
+      run: probe(['antigravity'], '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[]}]}}}'),
+      env,
+    })).resolves.toMatchObject({ selected: ['antigravity'] });
     const apiKeyAgy = vi.fn(async (command, args) => {
       if (command !== 'agy') throw new Error('ENOENT');
       if (args[0] === '--version') return { code: 0, stdout: '1.5.22', stderr: '' };
@@ -93,7 +102,7 @@ describe('available subscription providers', () => {
       if (command !== 'agy') throw new Error('ENOENT');
       seen.push(options.env);
       if (args[0] === '--version') return { code: 0, stdout: '1.5.22', stderr: '' };
-      return { code: 0, stdout: '{"status":"SUCCESS"}', stderr: '' };
+      return { code: 0, stdout: '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}', stderr: '' };
     });
     const nestedEnv = {
       ...env,
@@ -116,5 +125,20 @@ describe('available subscription providers', () => {
       expect(callEnv.SSH_CONNECTION).toBeUndefined();
       expect(callEnv.SSH_CLIENT).toBeUndefined();
     }
+  });
+  it('appends other providers install/auth errors to post-probe hold refusals', async () => {
+    const run = vi.fn(async (command, args) => {
+      if (command === 'agy') {
+        if (args[0] === '--version') return { code: 0, stdout: '1.5.22', stderr: '' };
+        return { code: 1, stdout: '', stderr: 'Error: Please sign in to view account usage.' };
+      }
+      throw new Error('ENOENT');
+    });
+    const holds = {
+      claude: { reason: 'usage-limit', retryAfter: '2026-12-03T00:00:00.000Z', resetAt: '2026-12-03T00:00:00.000Z', message: 'limit' },
+      codex: { reason: 'usage-limit', retryAfter: '2026-12-03T00:00:00.000Z', resetAt: '2026-12-03T00:00:00.000Z', message: 'limit' },
+    };
+    await expect(detectSubscriptions('repo', { mode: 'auto', run, env, holds }))
+      .rejects.toThrow(/No review provider is available: claude usage limit reached.*Other providers: antigravity: Antigravity CLI is not authenticated/);
   });
 });

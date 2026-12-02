@@ -172,15 +172,42 @@ export function resetProviderCleanupLatch() {
   providerCleanupFailure = null;
 }
 
-export function subscriptionEnvironment(source = process.env) {
+export function getEnvValue(env, name, { platform = process.platform } = {}) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (platform !== 'win32') return env[name];
+  const target = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === target) return value;
+  }
+  return undefined;
+}
+
+export function deleteEnvKeys(env, names, { platform = process.platform } = {}) {
+  if (!env || typeof env !== 'object') return env;
+  if (platform !== 'win32') {
+    for (const name of names) delete env[name];
+    return env;
+  }
+  const targets = new Set(names.map((name) => name.toUpperCase()));
+  for (const key of Object.keys(env)) {
+    if (targets.has(key.toUpperCase())) delete env[key];
+  }
+  return env;
+}
+
+const API_BILLING_ENV_VARS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GOOGLE_GEMINI_BASE_URL',
+  'AGY_ADC_AUTH',
+];
+
+export function subscriptionEnvironment(source = process.env, { platform = process.platform } = {}) {
   const env = { ...source };
-  if (env.ROVE_REVIEW_ALLOW_API_BILLING !== '1') {
-    delete env.ANTHROPIC_API_KEY;
-    delete env.OPENAI_API_KEY;
-    delete env.GEMINI_API_KEY;
-    delete env.GOOGLE_API_KEY;
-    delete env.GOOGLE_GEMINI_BASE_URL;
-    delete env.AGY_ADC_AUTH;
+  if (getEnvValue(env, 'ROVE_REVIEW_ALLOW_API_BILLING', { platform }) !== '1') {
+    deleteEnvKeys(env, API_BILLING_ENV_VARS, { platform });
   }
   return env;
 }
@@ -210,15 +237,15 @@ const SYNTHETIC_SSH_CONNECTION = /^127\.0\.0\.1\s+0\s+127\.0\.0\.1\s+0$/;
  * "Please sign in" even though the user is signed in locally.
  */
 export function antigravityEnvironment(source = process.env, { platform = process.platform } = {}) {
-  const env = subscriptionEnvironment(source);
-  const nestedHarness = ANTIGRAVITY_NESTED_ENV_VARS.some((key) => Boolean(env[key]));
-  for (const key of ANTIGRAVITY_NESTED_ENV_VARS) delete env[key];
-  if (nestedHarness) delete env.GEMINI_HOME;
-  if (platform === 'win32' || nestedHarness || SYNTHETIC_SSH_CONNECTION.test(String(env.SSH_CONNECTION ?? '').trim())) {
-    delete env.SSH_CONNECTION;
-    delete env.SSH_CLIENT;
-    delete env.SSH_TTY;
+  const env = subscriptionEnvironment(source, { platform });
+  const nestedHarness = ANTIGRAVITY_NESTED_ENV_VARS.some((key) => Boolean(getEnvValue(env, key, { platform })));
+  deleteEnvKeys(env, ANTIGRAVITY_NESTED_ENV_VARS, { platform });
+  if (nestedHarness) deleteEnvKeys(env, ['GEMINI_HOME'], { platform });
+  const sshConnection = String(getEnvValue(env, 'SSH_CONNECTION', { platform }) ?? '').trim();
+  if (platform === 'win32' || nestedHarness || SYNTHETIC_SSH_CONNECTION.test(sshConnection)) {
+    deleteEnvKeys(env, ['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'], { platform });
   }
+  deleteEnvKeys(env, ['AGY_CLI_DISABLE_AUTO_UPDATE'], { platform });
   env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   return env;
 }

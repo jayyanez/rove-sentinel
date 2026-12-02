@@ -275,6 +275,7 @@ describe('review-gate native installer plans', () => {
         OPENAI_API_KEY: 'openai-key',
         GEMINI_API_KEY: 'gemini-key',
         GOOGLE_API_KEY: 'google-key',
+        GOOGLE_GEMINI_BASE_URL: 'https://proxy.example.com',
         AGY_ADC_AUTH: 'true',
       },
     }))
@@ -287,6 +288,7 @@ describe('review-gate native installer plans', () => {
       expect(env.OPENAI_API_KEY).toBeUndefined();
       expect(env.GEMINI_API_KEY).toBeUndefined();
       expect(env.GOOGLE_API_KEY).toBeUndefined();
+      expect(env.GOOGLE_GEMINI_BASE_URL).toBeUndefined();
       expect(env.AGY_ADC_AUTH).toBeUndefined();
       expect(env.ROVE_REVIEW_ALLOW_API_BILLING).toBeUndefined();
     }

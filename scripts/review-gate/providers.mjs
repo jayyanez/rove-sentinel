@@ -481,7 +481,8 @@ export function parseAntigravityOutput(stdout) {
     for (const raw of text.split(/\r?\n/)) {
       const line = raw.trim();
       if (!line) continue;
-      const event = JSON.parse(line);
+      let event;
+      try { event = JSON.parse(line); } catch { continue; }
       if (event && typeof event === 'object' && event.event === 'result' && event.result && typeof event.result === 'object') {
         envelope = event.result;
       }
@@ -490,14 +491,16 @@ export function parseAntigravityOutput(stdout) {
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
     throw new Error('Antigravity provider returned no terminal result envelope.');
   }
-  if (envelope.status && envelope.status !== 'SUCCESS') {
-    throw Object.assign(new Error(`Antigravity provider returned ${envelope.status}: ${truncate(envelope.error || 'unknown error')}`), {
-      providerError: typeof envelope.error === 'string' ? envelope.error : '',
+  const errorText = typeof envelope.error === 'string' && envelope.error.trim() ? envelope.error.trim() : '';
+  if (envelope.status !== 'SUCCESS' || errorText) {
+    const statusLabel = typeof envelope.status === 'string' && envelope.status ? envelope.status : 'unknown status';
+    throw Object.assign(new Error(`Antigravity provider returned ${statusLabel}: ${truncate(errorText || 'unknown error')}`), {
+      providerError: errorText,
     });
   }
   if (typeof envelope.finished_reason === 'string' && envelope.finished_reason) {
     throw Object.assign(new Error(`Antigravity provider did not complete: ${envelope.finished_reason}.`), {
-      providerError: typeof envelope.error === 'string' ? envelope.error : '',
+      providerError: errorText,
     });
   }
   if (envelope.structured_output && typeof envelope.structured_output === 'object' && !Array.isArray(envelope.structured_output)) {

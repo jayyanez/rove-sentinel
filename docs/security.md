@@ -5,15 +5,15 @@ installed Claude Code, Antigravity (`agy`), and Codex tools in restricted
 review modes and controls their lifecycle, but their correctness, platform
 sandbox behavior, and account permissions remain part of the trust boundary.
 For Antigravity, Sentinel passes a per-session read-only `--settings` file
-(denying file writes, shell commands, web requests, and MCP tools, disabling
-slash commands and API-key/credit overage routing, and setting
-`AGY_CLI_DISABLE_AUTO_UPDATE=true`), strips inherited parent Antigravity/ACP
-session variables (and `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` on Windows or in
-nested harnesses so `agy` reads the user's native OS keyring consistently), and
-grants read access to the canonicalized detached review checkout and context
-directory via `permissions.allow` rather than `--add-dir` so untrusted
-repository hooks, MCP configs, rules, or skills inside the reviewed branch are
-not loaded.
+(denying file writes, shell commands, web requests, and MCP tools, and
+disabling slash commands and API-key/credit overage routing), sets
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` in the subprocess environment while
+stripping inherited parent Antigravity/ACP session variables (and
+`SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` on Windows or in nested harnesses so
+`agy` reads the user's native OS keyring consistently), and grants read access
+to the canonicalized detached review checkout and context directory via
+`permissions.allow` rather than `--add-dir` so untrusted repository hooks, MCP
+configs, rules, or skills inside the reviewed branch are not loaded.
 
 Selected source, diffs, history and project rules are sent to the AI providers
 through your authenticated CLIs. "Local orchestration" does not mean offline

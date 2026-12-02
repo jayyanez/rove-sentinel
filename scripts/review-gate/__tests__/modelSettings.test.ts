@@ -78,9 +78,40 @@ describe('project model profiles and provider requirements', () => {
     expect(normalizeConfig({ models: { antigravity: { model: 'gemini-4-carbon', effort: 'high', maxEffort: 'max' } } }).models.antigravity.maxEffort).toBe('max');
 
     const agy = (version: string) => ({ selected: ['antigravity'], availability: { antigravity: { version } } });
-    expect(() => validateModelClients({}, agy('1.5.21'))).toThrow(/antigravity 1\.5\.22 or later is required for gemini-4-neon; detected 1\.5\.21/);
+    expect(() => validateModelClients({}, agy('1.5.21'))).toThrow(/antigravity 1\.5\.22 or later is required; detected 1\.5\.21\. Update Antigravity CLI \(agy\) to 1\.5\.22 or later\./);
+    expect(() => validateModelClients({}, agy('1.5.21'))).not.toThrow(/configure a model/);
+    expect(() => validateModelClients({}, agy('agy dev build'))).toThrow(/detected version could not be parsed/);
+    expect(() => validateModelClients({}, agy(''))).toThrow(/detected version could not be parsed/);
     expect(() => validateModelClients({}, agy('1.5.22'))).not.toThrow();
     expect(() => validateModelClients({}, agy('1.6.0'))).not.toThrow();
+
+    // An incompatible optional CLI is filtered out under `both` or `auto` when
+    // the remaining compatible clients still satisfy the requirement, while
+    // failing closed when they do not.
+    const threeWithOldCodex = {
+      selected: ['claude', 'antigravity', 'codex'],
+      availability: {
+        claude: { available: true, version: '2.1.333 (Claude Code)' },
+        antigravity: { available: true, version: '1.5.22' },
+        codex: { available: true, version: 'codex-cli 0.159.0' },
+      },
+    };
+    expect(validateModelClients({ providers: 'both' }, threeWithOldCodex)).toEqual(['claude', 'antigravity']);
+    expect(threeWithOldCodex.selected).toEqual(['claude', 'antigravity']);
+    expect(threeWithOldCodex.availability.codex).toMatchObject({
+      available: false,
+      error: expect.stringMatching(/codex 0\.170\.0 or later is required/),
+    });
+    const twoWithOldCodex = {
+      selected: ['claude', 'codex'],
+      availability: {
+        claude: { available: true, version: '2.1.333 (Claude Code)' },
+        codex: { available: true, version: 'codex-cli 0.159.0' },
+      },
+    };
+    expect(() => validateModelClients({ providers: 'both' }, twoWithOldCodex)).toThrow(/codex 0\.170\.0 or later/);
+    expect(validateModelClients({ providers: 'auto' }, twoWithOldCodex)).toEqual(['claude']);
+    expect(twoWithOldCodex.availability.codex.available).toBe(false);
 
     expect(prefersCodexPeer({})).toBe(false);
     expect(prefersCodexPeer(normalizeConfig({ models: { claude: { effort: 'high' } } }))).toBe(false);

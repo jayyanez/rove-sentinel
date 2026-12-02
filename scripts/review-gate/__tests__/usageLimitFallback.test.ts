@@ -774,4 +774,25 @@ describe('three-provider Antigravity default routing and quota fallback (1.22.0)
     expect(calls).toContain('codex');
     expect(Object.keys(await readProviderHolds(await ensureState(stateRoot)))).toEqual(['antigravity']);
   });
+
+  it('records providerFallback visibly under providers: both when one of three providers is held', async () => {
+    const { root, base, head, stateRoot } = await makeRepository();
+    await recordProviderHolds(await ensureState(stateRoot), [{
+      provider: 'codex',
+      resetAt: Date.now() + 4 * 24 * 3_600_000,
+      message: "You've hit your usage limit.",
+    }]);
+    const calls: string[] = [];
+    const result = await runGate({
+      ...common, repoRoot: root, stateRoot, base, head, author: 'claude', policy: policy('both'),
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      shardReviewer: async (args) => { calls.push(args.provider); return reviewed(args); },
+    });
+    expect(result).toMatchObject({
+      status: 'pass',
+      providerSelection: ['claude', 'antigravity'],
+      providerFallback: { dropped: ['codex'], reason: 'usage-limit', restarted: false },
+    });
+    expect(calls).not.toContain('codex');
+  });
 });

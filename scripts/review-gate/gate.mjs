@@ -1948,7 +1948,13 @@ async function runGateWithLease({
     });
     selectedProviders = subscriptions.selected;
   }
-  if (subscriptions) validateModelClients(reviewPolicy.config, subscriptions);
+  if (subscriptions) {
+    const before = [...subscriptions.selected];
+    selectedProviders = validateModelClients(reviewPolicy.config, subscriptions);
+    for (const provider of before.filter((candidate) => !selectedProviders.includes(candidate))) {
+      progress(`Skipping incompatible ${provider} CLI: ${subscriptions.availability[provider]?.error || 'unsupported client version'}`);
+    }
+  }
   // One account per selected provider that has accounts: the best ranked of
   // those signed in. The rest are the restart's alternatives.
   const accountSelection = {};
@@ -1985,10 +1991,11 @@ async function runGateWithLease({
       accountFallbacks: switches.map((entry) => ({ ...entry, to: entry.to ?? accountSelection[entry.provider]?.label ?? null })),
     } : {}),
   };
-  // Nothing about the provider set is silent: a provider `auto` left out
-  // for a hold, at the start or by the restart, is named in the report and
-  // the attestation with the reason and its retry time.
-  const limitedOut = providerMode === 'auto' && risk.level !== 'skip'
+  // Nothing about the provider set is silent: a provider left out for a hold
+  // (under `auto`, or under `both` when at least two unheld providers remain),
+  // at the start or by a restart, is named in the report and attestation with
+  // the reason and its retry time.
+  const limitedOut = (providerMode === 'auto' || providerMode === 'both') && risk.level !== 'skip'
     ? PROVIDERS.filter((provider) => usageLimits[provider] && !selectedProviders.includes(provider)
       && (availableProviders === undefined || availableProviders.includes(provider)))
     : [];

@@ -54,15 +54,30 @@ async function authError(provider, { run, repoRoot, env }) {
     let status;
     try { status = JSON.parse(auth.stdout); }
     catch { return 'Antigravity CLI usage status returned invalid JSON.'; }
-    if (!status || typeof status !== 'object') {
+    if (!status || typeof status !== 'object' || Array.isArray(status)) {
       return 'Antigravity CLI usage status returned an unexpected shape.';
     }
-    if (!Array.isArray(status)) {
-      if (status.loggedIn === false) return 'Antigravity CLI is not authenticated.';
-      if (status.authMethod === 'api_key') return 'Antigravity CLI is not authenticated through a Google account subscription.';
-      if (status.status === 'ERROR' || (typeof status.error === 'string' && status.error.trim())) {
-        return `Antigravity CLI usage check returned an error: ${String(status.error || 'unknown error').slice(0, 200)}`;
-      }
+    if (status.loggedIn === false) return 'Antigravity CLI is not authenticated.';
+    if (status.authMethod === 'api_key') return 'Antigravity CLI is not authenticated through a Google account subscription.';
+    if (status.status === 'ERROR' || (typeof status.error === 'string' && status.error.trim())) {
+      return `Antigravity CLI usage check returned an error: ${String(status.error || 'unknown error').slice(0, 200)}`;
+    }
+    if (status.status !== undefined && status.status !== 'SUCCESS') {
+      return `Antigravity CLI usage check returned status ${String(status.status).slice(0, 80)}.`;
+    }
+    // Fail closed: require positive account/usage evidence matching real
+    // `agy usage --json` output rather than certifying an arbitrary object.
+    const hasUsageCommand = status.status === 'SUCCESS'
+      && status.command?.name === 'usage'
+      && Array.isArray(status.command?.data?.groups);
+    const hasSuccessResponse = status.status === 'SUCCESS'
+      && typeof status.response === 'string'
+      && status.response.trim().length > 0;
+    const hasNonEmptyQuotas = Array.isArray(status.quotas) && status.quotas.length > 0;
+    const hasNonEmptyGroups = Array.isArray(status.groups) && status.groups.length > 0;
+    const hasExplicitLogin = status.loggedIn === true;
+    if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
+      return 'Antigravity CLI usage status returned an unexpected shape.';
     }
     return null;
   }
@@ -174,13 +189,17 @@ export async function detectSubscriptions(repoRoot, {
     availability[provider] ??= { available: false, error: describeProviderHold(provider, holds[provider]), hold: holds[provider] };
   }
   const available = wanted.filter((provider) => availability[provider]?.available);
+  const probeErrors = wanted
+    .filter((provider) => !availability[provider]?.available && !held.includes(provider) && availability[provider]?.error)
+    .map((provider) => `${provider}: ${availability[provider].error}`);
+  const otherDetails = probeErrors.length ? ` Other providers: ${probeErrors.join(' ')}` : '';
   if (mode === 'auto' && !available.length && held.length) {
     const holdRefusal = providerHoldRefusal(mode, holds, held);
-    if (holdRefusal) throw new Error(holdRefusal);
+    if (holdRefusal) throw new Error(`${holdRefusal}${otherDetails}`);
   }
   if (mode === 'both' && available.length < 2 && held.length) {
     const holdRefusal = providerHoldRefusal(mode, holds, [...available, ...held]);
-    if (holdRefusal) throw new Error(holdRefusal);
+    if (holdRefusal) throw new Error(`${holdRefusal}${otherDetails}`);
   }
   let selected;
   try { selected = selectProviders(mode, available); }

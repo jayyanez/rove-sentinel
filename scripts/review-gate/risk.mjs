@@ -167,8 +167,11 @@ export function reviewPlan(risk, author, options = {}) {
     }
   }
   const nonClaudeOrder = options.preferCodex ? ['codex', 'antigravity'] : ['antigravity', 'codex'];
-  // Grok is an implementer, not a review provider: single-provider review
-  // preferring Claude when available, then the preferred non-Claude provider.
+  // Grok is an author label, not a review provider (docs/architecture.md and
+  // templates/charter.md 1.22.0): prefer Claude whenever Claude is available,
+  // and fall back to an available provider when Claude is absent so Sentinel
+  // never dispatches an uninstalled `claude` CLI (matching the existing
+  // single-provider fallback).
   if (author === 'grok') {
     return decoratePlan(sameFamilyPlan(pickFirst(['claude', ...nonClaudeOrder], available), risk), risk, options);
   }

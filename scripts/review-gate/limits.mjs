@@ -88,7 +88,7 @@ export function sentinelLimits() {
       {
         id: 'provider-fallback',
         limit: '1 restart per review',
-        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude, antigravity or codex nothing falls back, and a usage limit refuses the review when it leaves the requirement unsatisfied until its reset. gate --force tries every provider; status lists the holds.`,
+        text: `Under providers: auto, a review whose provider work fails after its retry (any cause), or reports its usage limit (no retry), restarts once from scratch without that provider, and says so; a second failure fails closed. The provider is then held out of auto reviews for ${minutes(LIMITS.providerHoldReprobeMs)} after a failure, or until the reset it reported after a usage limit (${minutes(LIMITS.providerHoldReprobeMs)} when none could be read, at most ${Math.round(LIMITS.providerHoldMaxMs / 86_400_000)} days), or until it completes work. Under both, claude, antigravity or codex an active round that hits a usage limit always fails closed without falling back, and a recorded hold refuses new reviews whenever it leaves the requirement unsatisfied (fewer than two providers for both, or the named provider) until its reset. gate --force tries every provider; status lists the holds.`,
       },
       {
         id: 'local-installation',
@@ -118,7 +118,7 @@ export function sentinelLimits() {
       {
         id: 'antigravity-client',
         limit: `Antigravity ${ANTIGRAVITY_MIN_CLIENT.join('.')}`,
-        text: `The Antigravity provider (${antigravityModel} at high with ceiling xhigh by default) needs Antigravity CLI (agy) ${ANTIGRAVITY_MIN_CLIENT.join('.')} or later, authenticated through a signed-in Google account (API keys are scrubbed and rejected by agy usage --json). When agy is installed and authenticated, Claude-authored and human-authored reviews default to Antigravity instead of Codex unless models.codex is explicitly configured (or providers selects codex).`,
+        text: `The Antigravity provider (${antigravityModel} at high with ceiling xhigh by default) needs Antigravity CLI (agy) ${ANTIGRAVITY_MIN_CLIENT.join('.')} or later, authenticated through a signed-in Google account (API keys are scrubbed and rejected by agy usage --json). When agy is installed and authenticated, Claude-authored and human-authored reviews default to Antigravity instead of Codex unless models.codex is explicitly configured without models.antigravity (or providers selects codex).`,
       },
     ],
     superseded: [

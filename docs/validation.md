@@ -40,7 +40,7 @@ Deterministic tests cover:
   `models.antigravity`, and preferring Claude (then the remaining opposing provider) for
   Antigravity-authored and Codex-authored changes; `limits` and charter version parity.
 
-1,203 deterministic tests passed in 42 files on Windows on the development host, and
+1,205 deterministic tests passed in 42 files on Windows on the development host, and
 `pnpm verify:package` passed (`rove-sentinel@1.22.0`).
 
 Live on Windows against authenticated Antigravity CLI `1.5.22` (signed in via Windows Credential

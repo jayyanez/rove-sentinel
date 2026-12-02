@@ -12,6 +12,7 @@ import { recoverStaleReviewResources } from './git.mjs';
 import { syncPullRequests } from './github.mjs';
 import {
   blockNewProcessLaunches,
+  deleteEnvKeys,
   processTreeCleanupFailureCode,
   providerCleanupFailureRecord,
   safetyPauseReason,
@@ -103,16 +104,16 @@ export function detachedWatcherEnvironment(source = process.env) {
   return scrubLongLivedWatcherEnvironment(env);
 }
 
-export function scrubLongLivedWatcherEnvironment(environment = process.env) {
-  const env = environment;
-  delete env.ROVE_REVIEW_ALLOW_API_BILLING;
-  delete env.ANTHROPIC_API_KEY;
-  delete env.OPENAI_API_KEY;
-  delete env.GEMINI_API_KEY;
-  delete env.GOOGLE_API_KEY;
-  delete env.GOOGLE_GEMINI_BASE_URL;
-  delete env.AGY_ADC_AUTH;
-  return env;
+export function scrubLongLivedWatcherEnvironment(environment = process.env, { platform = process.platform } = {}) {
+  return deleteEnvKeys(environment, [
+    'ROVE_REVIEW_ALLOW_API_BILLING',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_GEMINI_BASE_URL',
+    'AGY_ADC_AUTH',
+  ], { platform });
 }
 
 /**

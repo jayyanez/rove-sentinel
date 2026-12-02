@@ -65,11 +65,14 @@ const LIMIT_PHRASES = [
   /\b(?:5-hour|five-hour|weekly|daily|monthly|session|opus|sonnet) limits? reached\b/i,
   // "You're out of extra usage".
   /\bout of (?:extra )?usage\b/i,
-  // Antigravity: "You have exhausted your quota on this model.",
-  // "model quota exhausted", "quota limit reached".
+];
+
+// Antigravity subscription/model quota phrases. Scoped to Antigravity (or
+// direct calls without a provider name) and always qualified so generic
+// transient errors such as disk or rate quota messages never hold a provider.
+const ANTIGRAVITY_LIMIT_PHRASES = [
   /\bexhausted your quota\b/i,
   /\b(?:model|account|plan|subscription)\s+quota\s+(?:exhausted|exceeded|reached)\b/i,
-  /\bquota\s+(?:exhausted|limit\s+(?:reached|exceeded))\b/i,
 ];
 
 const sanitize = (text) => String(text)
@@ -83,10 +86,13 @@ const sanitize = (text) => String(text)
  * The usage-limit signature in a provider's error text, or null. `text` must
  * be error output only; the caller decides what counts as that.
  */
-export function classifyUsageLimit(text, { now = Date.now() } = {}) {
+export function classifyUsageLimit(text, { now = Date.now(), provider = null } = {}) {
   if (typeof text !== 'string' || !text) return null;
+  const phrases = !provider || provider === 'antigravity'
+    ? [...LIMIT_PHRASES, ...ANTIGRAVITY_LIMIT_PHRASES]
+    : LIMIT_PHRASES;
   const lines = text.split(/\r?\n/);
-  const line = lines.find((candidate) => LIMIT_PHRASES.some((phrase) => phrase.test(candidate)));
+  const line = lines.find((candidate) => phrases.some((phrase) => phrase.test(candidate)));
   if (line === undefined) return null;
   // The reset is read from the line that reported the limit; from the rest
   // of the text only when it is one short message, so that an unrelated
@@ -241,7 +247,7 @@ export function usageLimitFromFailure(provider, error, { now = Date.now() } = {}
     }
   }
   for (const text of texts) {
-    const found = classifyUsageLimit(text, { now });
+    const found = classifyUsageLimit(text, { now, provider });
     if (found) return new ProviderUsageLimitError(provider, found);
   }
   return null;

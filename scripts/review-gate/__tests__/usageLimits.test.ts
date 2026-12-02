@@ -318,6 +318,12 @@ describe('failure holds', () => {
       message: expect.stringContaining('exhausted your quota'),
     });
     expect(classifyUsageLimit('HTTP 503 MODEL_CAPACITY_EXHAUSTED, retrying', { now })).toBeNull();
+    // Unqualified generic quota errors must never trigger holds on any provider,
+    // and Antigravity-specific quota phrases must not hold Claude or Codex.
+    expect(classifyUsageLimit('Disk quota exhausted while writing temp file', { now, provider: 'antigravity' })).toBeNull();
+    expect(classifyUsageLimit('Temporary quota limit reached, retrying', { now, provider: 'claude' })).toBeNull();
+    expect(classifyUsageLimit('model quota exhausted', { now, provider: 'codex' })).toBeNull();
+    expect(classifyUsageLimit('model quota exhausted', { now, provider: 'antigravity' })).toMatchObject({ message: 'model quota exhausted' });
     const ndjson = [
       JSON.stringify({ event: 'init', conversation_id: 'c1', init: { cwd: '/tmp' } }),
       JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'You have exhausted your quota on this model. Resets in 4h 20m.' } }),

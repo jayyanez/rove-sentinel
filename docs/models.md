@@ -152,7 +152,7 @@ configuration. Reports and attestations record selected providers and actual
 requested model/effort passes. In `auto`, a completed single-provider review
 remains valid for its exact commit and policy if another provider subsequently
 becomes available; use `gate --force` for a fresh selection. Choose `both` if
-the presence of both authenticated providers is a requirement.
+the presence of at least two authenticated providers is a requirement.
 
 ## Escalation and review independence
 
@@ -181,8 +181,8 @@ reads an omitted blocker as fixed.
 Single-provider mode preserves the risk-based role counts, shard coverage,
 scouting, separate verification and fresh adjudication contexts, cleanup fences
 and convergence rules. Its report says `single-provider` because separate
-contexts do not provide cross-model diversity. Having both providers available
-keeps Sentinel's existing author/risk routing; some low-risk or author-specific
+contexts do not provide cross-model diversity. Having two or more providers
+available keeps Sentinel's author/risk routing; some low-risk or author-specific
 plans still use only one provider.
 
 ## Provider failures, usage limits and fallback
@@ -232,8 +232,9 @@ same with `restarted: false`. `status` and `doctor` list the live holds, of
 both kinds, under `providerHolds`.
 
 A fallback PASS is an ordinary `auto` single-provider PASS for its exact
-commit and policy; the policy digest does not change. If a project needs both
-providers on every review, it sets `both`, which never falls back.
+commit and policy; the policy digest does not change. If a project needs at
+least two authenticated providers on every review, it sets `both`, which never
+falls back during an active round.
 
 `gate --force` ignores the holds and tries every provider again, for example
 after an allowance was raised. Which provider messages are recognized as a

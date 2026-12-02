@@ -156,21 +156,60 @@ export function selectProviders(mode = 'auto', available = PROVIDERS) {
   return [mode];
 }
 
-export function validateModelClients(config, subscriptions) {
-  for (const provider of subscriptions.selected) {
-    // Every model a role of this provider can use needs a client that knows it.
-    for (const profile of providerProfiles(provider, config)) {
-      const minimum = provider === 'codex' && Object.hasOwn(CODEX_MODEL_CLIENTS, profile.model) ? CODEX_MODEL_CLIENTS[profile.model]
-        : provider === 'antigravity' ? ANTIGRAVITY_MIN_CLIENT
-        : provider === 'claude' && profile.model === 'claude-opus-5-5' ? [2, 1, 280]
-        : provider === 'claude' && profile.model === 'claude-sonnet-5-5' ? [2, 1, 284] : null;
-      const match = subscriptions.availability[provider]?.version?.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
-      if (!minimum || !match) continue;
-      const version = match.slice(1).map(Number);
-      const differing = version.findIndex((part, index) => part !== minimum[index]);
-      if (differing !== -1 && version[differing] < minimum[differing]) {
-        throw new Error(`${provider} ${minimum.join('.')} or later is required for ${profile.model}; detected ${version.join('.')}. Update the native CLI, or explicitly configure a model it supports. No fallback model was selected.`);
-      }
+function clientCompatibilityError(provider, config, availability) {
+  const versionText = availability?.[provider]?.version;
+  const match = typeof versionText === 'string' ? versionText.match(/\b(\d+)\.(\d+)\.(\d+)\b/) : null;
+  if (provider === 'antigravity') {
+    const minText = ANTIGRAVITY_MIN_CLIENT.join('.');
+    if (!match) {
+      return `antigravity ${minText} or later is required; detected version could not be parsed (${String(versionText || 'empty').slice(0, 80)}). Update Antigravity CLI (agy) to ${minText} or later.`;
+    }
+    const version = match.slice(1).map(Number);
+    const differing = version.findIndex((part, index) => part !== ANTIGRAVITY_MIN_CLIENT[index]);
+    if (differing !== -1 && version[differing] < ANTIGRAVITY_MIN_CLIENT[differing]) {
+      return `antigravity ${minText} or later is required; detected ${version.join('.')}. Update Antigravity CLI (agy) to ${minText} or later.`;
+    }
+    return null;
+  }
+  for (const profile of providerProfiles(provider, config)) {
+    const minimum = provider === 'codex' && Object.hasOwn(CODEX_MODEL_CLIENTS, profile.model) ? CODEX_MODEL_CLIENTS[profile.model]
+      : provider === 'claude' && profile.model === 'claude-opus-5-5' ? [2, 1, 280]
+      : provider === 'claude' && profile.model === 'claude-sonnet-5-5' ? [2, 1, 284] : null;
+    if (!minimum || !match) continue;
+    const version = match.slice(1).map(Number);
+    const differing = version.findIndex((part, index) => part !== minimum[index]);
+    if (differing !== -1 && version[differing] < minimum[differing]) {
+      return `${provider} ${minimum.join('.')} or later is required for ${profile.model}; detected ${version.join('.')}. Update the native CLI, or explicitly configure a model it supports. No fallback model was selected.`;
     }
   }
+  return null;
+}
+
+export function validateModelClients(config, subscriptions) {
+  const mode = config?.providers ?? 'auto';
+  const compatible = [];
+  const incompatible = [];
+  for (const provider of subscriptions.selected) {
+    const error = clientCompatibilityError(provider, config, subscriptions.availability);
+    if (error) incompatible.push({ provider, error });
+    else compatible.push(provider);
+  }
+  if (!incompatible.length) return subscriptions.selected;
+  const satisfied = mode === 'auto'
+    ? compatible.length >= 1
+    : mode === 'both'
+      ? compatible.length >= 2
+      : compatible.includes(mode);
+  if (!satisfied) {
+    throw new Error(incompatible.map((entry) => entry.error).join(' '));
+  }
+  subscriptions.selected = compatible;
+  for (const { provider, error } of incompatible) {
+    subscriptions.availability[provider] = {
+      ...(subscriptions.availability[provider] ?? {}),
+      available: false,
+      error,
+    };
+  }
+  return compatible;
 }
