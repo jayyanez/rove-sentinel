@@ -1,5 +1,54 @@
 # Standalone validation record
 
+## 1.23.0 Temporary branch-scoped provider, model, and effort overrides — 2026-12-02
+
+Deterministic tests cover (`overrides.test.ts`, `contract.test.ts`):
+
+- **CLI parsing, validation, and policy guardrails (`overrides.mjs`):** single providers
+  (`claude`, `antigravity`, `codex`), comma-separated multi-provider subsets (`claude,codex`,
+  canonicalized to provider order), and `--provider auto` clearing; bare and `provider:value`
+  forms of `--model` and `--effort`, rejecting bare `--model` unless a single provider is
+  targeted, scoping bare `--effort` to `--provider` or `--model` targets, rejecting unsupported
+  model/effort pairs (`max` on `gemini-4-neon`, `none`/`minimal` on `gpt-6.2-sol`, `xhigh` on
+  `claude-opus-4-6`), preserving installed `maxEffort` ceilings (raising them only when
+  `--effort` explicitly requests a higher valid effort, or clamping legacy Claude 4.6's
+  unsupported `xhigh` ceiling to `high`), and uniformly overriding installed per-role `roles`
+  for overridden providers while keeping untouched providers' settings intact; installed policy
+  guardrails refusing single-provider overrides under `providers: "both"`, refusing provider
+  switches under an explicit single-provider policy while permitting `--model`/`--effort` for
+  that provider, and refusing incompatible stored branch overrides after policy tightening with
+  `--provider auto` recovery.
+- **Explicit provider subsets (`modelSettings.mjs`, `subscriptions.mjs`):** `selectProviders`,
+  `validateModelClients`, `providerHoldRefusal`, and `detectSubscriptions` probing only the
+  requested provider subset, failing closed when any requested provider is missing, outdated,
+  or held by a usage limit (never silently dropping a requested provider or falling back to an
+  unrequested provider).
+- **Sticky `(merge-base, branch)` lifecycle and cache honesty (`gate.mjs`, `storage.mjs`,
+  `prepush.mjs`, `github.mjs`, `install.mjs`, `detach.mjs`, `cli.mjs`):** local-state
+  persistence in `branch-overrides/` (never modifying repository files, enforcing 30-day
+  expiration on both read and status listing, and recovering `.json.previous` backups in
+  `listBranchOverrides`), automatic inheritance across follow-up commits, `pre-push` acceptance
+  of matching overridden PASS attestations and refusal of stale PASS attestations from a
+  different or cleared override, `gateStatus` `branchOverrides` reporting, GitHub PR watcher
+  `syncPullRequests` inheritance, sanitized PR comment output, refusal of stale cached
+  PASS/FAIL outcomes from a different override, and discarding superseded in-flight watcher
+  verdicts when a concurrent CLI changes the branch override; isolation across other branches
+  or changed merge-bases, replacement semantics when passing new flags, `--provider auto`
+  clearing, invalidation of stale cached PASS attestations, FAIL settlements
+  (`settleSourceMismatch`), outcomes, follow-up ancestor bases (`selectFollowUpBase` forcing a
+  full review after an override change/clear), and shard checkpoints (`shardAssignmentDigest`)
+  without corrupting state on preflight failure; side-effect-free `--dry-run` (leaving
+  malformed override files untouched), one-shot detached-HEAD behavior without `--branch`
+  (preserving completed shard checkpoints across unchanged retries), `gate --detach` forwarding,
+  and real `cli.mjs` flag parsing.
+
+1,222 deterministic tests passed in 43 files on Windows on the development host,
+`pnpm verify:package` passed (`rove-sentinel@1.23.0`), and `markdownlint` reported 0 hits on
+all changed Markdown files.
+
+Not yet run live: live multi-round PR review switching providers mid-PR across real provider
+CLIs and macOS/Linux qualification.
+
 ## 1.22.0 Antigravity CLI provider and availability-aware default routing — 2026-12-02
 
 Deterministic tests cover:

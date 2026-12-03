@@ -39,6 +39,9 @@ describe('standalone package contract', () => {
     // The Antigravity provider's default model and client floor (1.22.0).
     expect(text).toContain('gemini-4-neon at high with ceiling xhigh by default');
     expect(text).toContain('Antigravity CLI (agy) 1.5.22 or later');
+    // Temporary branch/PR-scoped overrides (1.23.0).
+    expect(text).toContain('gate --provider');
+    expect(text).toContain('gate --provider auto clears it');
   });
 
   it('keeps incomplete claimed fixes in every reviewer scope', async () => {

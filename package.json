@@ -1,6 +1,6 @@
 {
   "name": "rove-sentinel",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "sentinelEngineProtocol": 1,
   "description": "Commit-bound code review with your authenticated Claude Code, Antigravity, and Codex CLIs",
   "type": "module",

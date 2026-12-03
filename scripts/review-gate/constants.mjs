@@ -1,4 +1,4 @@
-export const GATE_VERSION = '1.22.0';
+export const GATE_VERSION = '1.23.0';
 export const CHARTER_VERSION = '1.9.0';
 export const COMMENT_MARKER = '<!-- rove-shared-review-gate -->';
 export const TASK_PREFIX = 'Rove-Shared-Review-Gate';
@@ -234,6 +234,7 @@ export const LIMITS = Object.freeze({
   maxEvents: 200,
   maxAuditEvents: 1_000,
   maxOutcomes: 80,
+  maxBranchOverrides: 80,
   // Lineage records (one per reviewed head) carry the follow-up base and
   // running counts (reviewed heads, late discoveries); several worktrees
   // share the directory. This bound is storage, not policy: a budget is read

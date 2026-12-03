@@ -42,6 +42,7 @@ import {
   clearTechnicalErrorOutcomes,
   hashText,
   isProcessAlive,
+  listBranchOverrides,
   pauseGate,
   readJson,
   readWatcherGithub,
@@ -1211,6 +1212,13 @@ export async function gateStatus(
   } catch (error) {
     reviewTiming = { error: error?.message || String(error) };
   }
+  let branchOverrides = [];
+  let branchOverridesError = null;
+  try {
+    branchOverrides = await listBranchOverrides(context.paths);
+  } catch (error) {
+    branchOverridesError = error?.message || String(error);
+  }
   const ownerAlive = daemonOwnerIsHealthy(lock, heartbeat, { maxAgeMs: 30_000 });
   const watcher = watcherState({
     running: ownerAlive,
@@ -1234,6 +1242,10 @@ export async function gateStatus(
     // Live usage-limit records: `auto` leaves these providers out
     // of new reviews until `retryAfter`; an explicit requirement is refused.
     providerHolds: await readProviderHolds(context.paths).catch(() => ({})),
+    // Temporary branch/PR-scoped provider/model/effort overrides (1.23.0),
+    // stored only in local state and keyed by (baseSha, branch).
+    branchOverrides,
+    ...(branchOverridesError ? { branchOverridesError } : {}),
     // Review accounts, by label, when the user configured any.
     ...await accountsStatus(context, { accountsFile, run, load: loadUserAccounts }).then((accounts) => (accounts ? { accounts } : {})),
     models: installedPolicy ? modelSettings(installedPolicy.config) : null,

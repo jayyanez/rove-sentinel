@@ -87,6 +87,7 @@ export function statePaths(root) {
     convergence: path.join(root, 'convergence'),
     dispositions: path.join(root, 'dispositions'),
     shardCheckpoints: path.join(root, 'shard-checkpoints'),
+    branchOverrides: path.join(root, 'branch-overrides'),
     events: path.join(root, 'events'),
     auditEvents: path.join(root, 'audit-events'),
     queueSubmitLock: path.join(root, 'queue-submit.lock'),
@@ -111,7 +112,7 @@ export function statePaths(root) {
 export async function ensureState(root) {
   const paths = statePaths(root);
   await Promise.all(
-    ['requests', 'claims', 'results', 'attestations', 'outcomes', 'reports', 'convergence', 'dispositions', 'shardCheckpoints', 'events', 'auditEvents'].map((key) =>
+    ['requests', 'claims', 'results', 'attestations', 'outcomes', 'reports', 'convergence', 'dispositions', 'shardCheckpoints', 'branchOverrides', 'events', 'auditEvents'].map((key) =>
       mkdir(paths[key], { recursive: true }),
     ),
   );
@@ -371,6 +372,112 @@ export async function writeShardCheckpoint(paths, identity, { shards, failures }
 
 export async function removeShardCheckpoint(paths, identity) {
   await removeStoredJson(path.join(paths.shardCheckpoints, attestationFileName(identity)));
+}
+
+/**
+ * Temporary branch/PR-scoped provider, model, and effort override (1.23.0),
+ * keyed strictly by `(baseSha, branch)` in Sentinel's local state directory.
+ * Never written into repository files; expires automatically when the branch
+ * changes, the base moves, `--provider auto` clears it, or retention prunes it.
+ */
+export function branchOverrideFileName({ baseSha, branch }) {
+  return `${hashText(JSON.stringify({ baseSha, branch }), 40)}.json`;
+}
+
+function branchOverrideFresh(value, now) {
+  if (!value || value.schemaVersion !== 1) return false;
+  const updatedAtMs = Date.parse(value.updatedAt);
+  if (!Number.isFinite(updatedAtMs)) return false;
+  const age = now - updatedAtMs;
+  return age >= 0 && age <= LIMITS.retentionMs;
+}
+
+export async function readBranchOverride(paths, { baseSha, branch }, { now = Date.now(), removeCorrupt = true } = {}) {
+  if (!baseSha || !branch) return null;
+  const target = path.join(paths.branchOverrides, branchOverrideFileName({ baseSha, branch }));
+  let value;
+  try {
+    value = await readJson(target);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    if (removeCorrupt) await removeStoredJson(target);
+    return null;
+  }
+  if (!value || value.schemaVersion !== 1 || value.baseSha !== baseSha || value.branch !== branch) return null;
+  if (!branchOverrideFresh(value, now)) {
+    if (removeCorrupt) await removeStoredJson(target).catch(() => {});
+    return null;
+  }
+  return value;
+}
+
+export async function writeBranchOverride(paths, { baseSha, branch }, details) {
+  if (!baseSha || !branch) {
+    throw new Error('A branch override requires both baseSha and branch.');
+  }
+  const value = {
+    schemaVersion: 1,
+    baseSha,
+    branch,
+    updatedAt: new Date().toISOString(),
+    ...details,
+  };
+  await atomicWriteJson(
+    path.join(paths.branchOverrides, branchOverrideFileName({ baseSha, branch })),
+    value,
+  );
+  await pruneDirectory(paths.branchOverrides, {
+    maxFiles: LIMITS.maxBranchOverrides,
+    maxAgeMs: LIMITS.retentionMs,
+  });
+  return value;
+}
+
+export async function removeBranchOverride(paths, { baseSha, branch }) {
+  if (!baseSha || !branch) return;
+  await removeStoredJson(path.join(paths.branchOverrides, branchOverrideFileName({ baseSha, branch })));
+}
+
+export async function listBranchOverrides(paths, { now = Date.now() } = {}) {
+  let entries;
+  try {
+    entries = await readdir(paths.branchOverrides, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  const records = [];
+  const visited = new Set();
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const primaryName = entry.name.endsWith('.json.previous')
+      ? entry.name.slice(0, -'.previous'.length)
+      : entry.name.endsWith('.json')
+        ? entry.name
+        : null;
+    if (!primaryName || visited.has(primaryName)) continue;
+    visited.add(primaryName);
+    let value;
+    try {
+      value = await readJson(path.join(paths.branchOverrides, primaryName));
+    } catch {
+      continue;
+    }
+    if (
+      !branchOverrideFresh(value, now)
+      || typeof value.baseSha !== 'string'
+      || typeof value.branch !== 'string'
+      || primaryName !== branchOverrideFileName(value)
+    ) continue;
+    records.push({
+      branch: value.branch,
+      baseSha: value.baseSha,
+      ...(value.providers ? { providers: value.providers } : {}),
+      ...(value.models ? { models: value.models } : {}),
+      updatedAt: value.updatedAt ?? null,
+    });
+  }
+  return records.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || a.branch.localeCompare(b.branch));
 }
 
 export async function writeReport(paths, report) {

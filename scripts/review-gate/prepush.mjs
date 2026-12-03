@@ -19,6 +19,7 @@ import { CHARTER_VERSION, GATE_VERSION, LIMITS } from './constants.mjs';
 import { loadInstalledReviewPolicy } from './context.mjs';
 import { undisposedRefusal } from './dispositions.mjs';
 import { createGateContext, formatGateResult, runGate } from './gate.mjs';
+import { activeBranchOverrideDigest } from './overrides.mjs';
 import { requesterAccountKeys } from './accounts.mjs';
 import {
   evidenceLayout,
@@ -386,8 +387,16 @@ export async function runPrePush({
         refType: refTypeFromRef(ref.localRef),
       });
       if (evidenceRefusal) throw new Error(evidenceRefusal);
+      const expectedOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+        baseSha: identity.baseSha,
+        branch,
+        installedConfig: reviewPolicy?.config,
+      });
       try {
-        attestation = await readAttestationFor(context.paths, identity);
+        const candidate = await readAttestationFor(context.paths, identity);
+        attestation = candidate && (candidate.reviewOverrideDigest ?? null) === (expectedOverrideDigest ?? null)
+          ? candidate
+          : null;
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         await removeAttestation(context.paths, identity);
@@ -422,8 +431,16 @@ export async function runPrePush({
   for (const plan of plans) {
     if (plan.deletion || plan.bypass || plan.attestation) continue;
     if (plan.identity) {
+      const expectedOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+        baseSha: plan.identity.baseSha,
+        branch: plan.branch,
+        installedConfig: reviewPolicy?.config,
+      });
       try {
-        plan.attestation = await readAttestationFor(context.paths, plan.identity);
+        const candidate = await readAttestationFor(context.paths, plan.identity);
+        plan.attestation = candidate && (candidate.reviewOverrideDigest ?? null) === (expectedOverrideDigest ?? null)
+          ? candidate
+          : null;
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         await removeAttestation(context.paths, plan.identity);
@@ -449,8 +466,16 @@ export async function runPrePush({
   // between the last read and the decision.
   for (const plan of unattested) {
     if (plan.attestation || !plan.identity) continue;
+    const expectedOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+      baseSha: plan.identity.baseSha,
+      branch: plan.branch,
+      installedConfig: reviewPolicy?.config,
+    });
     try {
-      plan.attestation = await readAttestationFor(context.paths, plan.identity);
+      const candidate = await readAttestationFor(context.paths, plan.identity);
+      plan.attestation = candidate && (candidate.reviewOverrideDigest ?? null) === (expectedOverrideDigest ?? null)
+        ? candidate
+        : null;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       await removeAttestation(context.paths, plan.identity);
@@ -555,6 +580,14 @@ export async function runPrePush({
         throw new Error('Shared review daemon returned inconsistent envelope and result statuses; refusing to authorize this push.');
       }
       assertReviewIdentity(response.result?.identity, identity);
+      const expectedOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+        baseSha: identity.baseSha,
+        branch,
+        installedConfig: reviewPolicy?.config,
+      });
+      if ((response.result?.reviewOverrideDigest ?? null) !== (expectedOverrideDigest ?? null)) {
+        throw new Error('The branch temporary provider/model override changed while this push was waiting; refusing to authorize the push with stale review evidence. Retry the push.');
+      }
       if (response.status !== 'pass') {
         output(formatGateResult(response.result));
         throw new Error(nonPassRemediation(response.status));
@@ -566,6 +599,21 @@ export async function runPrePush({
       if (freshRefusal) throw new Error(freshRefusal);
       output(formatGateResult(response.result));
       reviewed += 1;
+    }
+    // Re-verify every ref authorized by a retained attestation before returning:
+    // on a multi-ref push where another ref waited for a daemon review, a
+    // cached ref's branch override may have changed or expired during that wait.
+    for (const plan of plans) {
+      if (plan.deletion || plan.bypass || !plan.identity || !plan.attestation) continue;
+      if (plan.attestation.mode === 'skipped') continue;
+      const currentOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+        baseSha: plan.identity.baseSha,
+        branch: plan.branch,
+        installedConfig: reviewPolicy?.config,
+      });
+      if ((plan.attestation.reviewOverrideDigest ?? null) !== (currentOverrideDigest ?? null)) {
+        throw new Error('The branch temporary provider/model override changed while this push was waiting; refusing to authorize the push with stale review evidence. Retry the push.');
+      }
     }
     return { reviewed, bypassed };
   } finally {

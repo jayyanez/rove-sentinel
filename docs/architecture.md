@@ -150,7 +150,19 @@ Antigravity by default, or Claude and Codex when Antigravity is unavailable or
 Claude; there is no Grok provider. A single authenticated provider preserves
 role counts and fresh contexts while the report records reduced model diversity.
 Installed model/effort settings and bounded escalation are described in
-[models](models.md).
+[models](models.md). From 1.23.0, temporary branch/PR-scoped overrides passed
+via `gate --provider`, `--model`, and `--effort` are stored in Sentinel's local
+state (`branch-overrides/`) keyed strictly by `(baseSha, branch)` so follow-up
+rounds, `git push` reviews, and PR watcher syncs inherit them automatically
+without modifying repository files or defaults (records expire after 30 days).
+The branch name and merge base act as lookup keys rather than deletion triggers:
+moving to a different branch or merge base stops matching the earlier record,
+and returning to the same `(baseSha, branch)` before 30-day retention removes it
+applies that record again unless cleared with `--provider auto`. An override
+digest is recorded in reports, attestations, outcomes, settlement checks,
+follow-up ancestor selection, `pre-push`, the PR watcher, and shard assignment
+digests so switching or clearing overrides always invalidates stale cached
+results from another provider, model, or effort.
 
 Deterministic lanes run beside the model review, with no model call, and
 report hits on added lines (plus newly introduced hard syntax/undefined-name
@@ -258,7 +270,7 @@ are not evidence of live platform qualification.
 | `gate`, `risk`, `shards`, `convergence`, `dispositions` | Review planning and final decisions |
 | `context`, `refmap`, `git` | Committed inputs, isolated checkout and bounded context |
 | `providers`, `process`, `detach`, `cleanup` | CLI adapters and subprocess lifecycle |
-| `subscriptions`, `usageLimits`, `accounts` | Provider availability, usage-limit detection, provider and account holds for the fallback, and the user's review accounts |
+| `subscriptions`, `usageLimits`, `accounts`, `overrides` | Provider availability, usage-limit detection, provider and account holds for the fallback, user review accounts, and temporary branch-scoped provider/model overrides |
 | `lint`, `guiEvidence`, `evidenceSlug` | Deterministic and optional visual-evidence checks |
 | `daemon`, `prepush`, `github` | Queue, push enforcement and eligible PR comments |
 | `storage`, `ledger`, `constants` | Records, external-review comparison and protocol limits |

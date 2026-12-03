@@ -31,6 +31,68 @@ A successful process exits with code 0; a failed or unsuccessful review exits
 nonzero. Fix verified findings, commit the repairs, and run the same command
 again. Compatible ancestor reviews support focused follow-up review.
 
+## Temporary provider and model overrides for a PR
+
+From 1.23.0, you (or a coding agent running Sentinel on your behalf) can
+temporarily choose which provider(s), model(s), and reasoning effort review a
+single branch/PR without editing `.rove-sentinel.json` or changing the
+project's defaults:
+
+```powershell
+# Review every round of this branch/base with Codex only (regardless of author):
+npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider codex
+
+# Pin a specific model and effort for this branch/base:
+npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider codex --model gpt-6.2-sol --effort xhigh
+
+# Cross-model review with a specific provider subset (e.g. Claude + Codex, excluding Antigravity):
+npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider claude,codex --model claude:claude-sonnet-5-5,codex:gpt-6.2-sol
+
+# Preview the override without saving or running models:
+npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider codex --dry-run
+
+# Clear the temporary branch override and return to installed policy defaults:
+npx --no-install rove-sentinel gate --base origin/main --head HEAD --provider auto
+```
+
+How temporary overrides work:
+
+- **PR/branch scope only, never in repository files.** Sentinel stores the
+  override strictly in its local state folder keyed by `(merge-base, branch)`
+  (expiring after 30 days). Follow-up commits, `git push` reviews, and PR
+  watcher syncs on that exact `(merge-base, branch)` automatically inherit the
+  override for the rest of the PR. Because the key is the branch name plus its
+  merge-base with the target branch, starting a new branch or branching from a
+  newer base automatically returns to installed defaults, while moving the
+  target branch alone leaves an open PR's merge-base (and override) unchanged;
+  rebasing or merging the newer target branch into the open PR changes the
+  merge-base and resets the override (rerun with `--provider ...` if you want
+  to keep it after rebasing or merging base), and `gate --provider auto` clears
+  it at any time.
+- **Replacement semantics.** Passing any of `--provider`, `--model`, or
+  `--effort` replaces the branch's prior temporary override (it does not
+  accumulate old flags). Running `gate` without those flags inherits the active
+  branch override. On a detached HEAD without `--branch`, the override applies
+  one-shot only and is not persisted (passing `--branch NAME` persists under
+  that branch name). `--dry-run` never modifies or deletes stored state.
+- **Installed policy guardrails still apply.** Under `providers: "auto"`, any
+  non-empty subset of `claude`, `antigravity`, and `codex` is permitted. Under
+  `providers: "both"`, `--provider` must still select at least two providers.
+  Under an explicit single-provider policy (for example `providers: "codex"`),
+  `--provider` cannot switch to another provider, though `--model` and
+  `--effort` for that provider remain allowed. Installed `maxEffort` ceilings
+  are preserved unless `--effort` explicitly requests a higher valid effort.
+  Explicit override provider sets never fall back to unrequested providers on
+  usage limits, and API billing remains blocked.
+- **Visible and cache-safe.** Reports, attestations, `status`
+  (`branchOverrides`), terminal summaries, and PR comments record the active
+  override. Changing or clearing the override invalidates stale cached PASS
+  attestations (in `gate`, `pre-push`, and the PR watcher), FAIL settlements,
+  PR outcomes, and follow-up ancestor bases from a different override so the
+  entire branch diff is reviewed cleanly under the requested settings.
+- **Works with `--detach`.** `gate --detach` forwards `--provider`, `--model`,
+  and `--effort` to the detached review process unchanged.
+
 ## Review before pushing
 
 ```powershell
@@ -79,8 +141,10 @@ lanes' hits can change. The head is reviewed again when its round waits for
 native evidence, a deferral the round applied is no longer recorded, a recorded
 deferral follows a renamed file, a lane with hits in the round cannot run to
 completion, the round's report or its follow-up base's report has been pruned,
-or the rerun states another `--intent` than the round read (a head that passed
-is reused whatever intent a later run states). `gate --dry-run` says whether a
+or the rerun states another `--intent` than the round read, or the rerun
+changes the temporary `--provider`/`--model`/`--effort` override (a head that
+passed is reused whatever intent a later run states, provided its override
+matches). `gate --dry-run` says whether a
 rerun can settle; the lanes and the records are checked again when it runs. Use `gate --force` only when you want a fresh review of the same
 commit.
 
@@ -106,6 +170,7 @@ machine, watcher, network, and the selected authenticated CLI(s) must remain ava
 | `updates` | Inspect automatic engine activation; `--enable` or `--disable` controls it |
 | `update` | Retry the automatic updater now; normally no manual command is needed |
 | `gate --dry-run --base origin/main --head HEAD` | Inspect routing without model review |
+| `gate --provider codex --base origin/main --head HEAD` | Temporarily override review provider (plus optional `--model` / `--effort`) for this branch/base; `--provider auto` clears it |
 | `gate --json --base origin/main --head HEAD` | Emit a structured result |
 | `watch --once --no-github` | Process the local queue without PR discovery |
 | `pause --reason "Maintenance"` | Pause new review work |

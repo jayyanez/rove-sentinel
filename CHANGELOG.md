@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.23.0 — Temporary branch-scoped provider, model, and effort overrides
+
+Adds temporary CLI overrides (`--provider`, `--model`, and `--effort`) on `rove-sentinel gate`
+so a developer or coding agent can review a specific branch/PR with any installed provider(s),
+model(s), or effort level without modifying `.rove-sentinel.json` or changing the project's
+defaults.
+
+As in every release that increments the engine version, upgrading refreshes the installed policy
+snapshot digest, so a branch's next review after the update is a new lineage.
+
+- **Temporary `--provider`, `--model`, and `--effort` flags on `gate` (and `gate --detach`).**
+  Accepts a single provider (`claude`, `antigravity`, `codex`), a comma-separated provider subset
+  (for example `claude,codex`), or `auto` to clear the override; optional `--model` (bare with a
+  single targeted provider, or `provider:model` pairs); and optional `--effort` (bare or
+  `provider:effort` pairs). Passing any override flag replaces the branch's prior temporary
+  override cleanly; `--dry-run` previews without modifying or deleting stored state; a detached
+  HEAD without `--branch` applies one-shot without persisting (supplying `--branch NAME`
+  persists under that branch name).
+- **Sticky `(merge-base, branch)` scope in local state only.** Overrides are persisted in
+  Sentinel's local state directory (`branch-overrides/`, bounded to 80 records and expiring
+  after 30 days on read as well as prune) — never in repository files. Follow-up commits,
+  `git push` reviews, and GitHub PR watcher syncs on the exact same `(merge-base, branch)`
+  automatically inherit the override for the duration of the PR; starting a new branch,
+  creating/rebasing/merging a branch onto a newer base (changing the merge-base), or running
+  `gate --provider auto` automatically returns to installed defaults.
+- **Preserves installed policy guardrails and cache honesty.** Under `providers: "both"`,
+  temporary overrides still require at least two providers; under an explicit single-provider
+  policy, switching providers is refused while `--model`/`--effort` for that provider remain
+  allowed; installed `maxEffort` ceilings are preserved unless `--effort` explicitly requests
+  a higher valid effort; explicit override provider sets never silently drop a requested
+  provider or fall back to unrequested providers on usage limits; model/effort and CLI version
+  checks remain fail-closed; and API billing remains blocked. Reports, attestations, `status`
+  (`branchOverrides`), terminal summaries, and sanitized PR comments visibly record the active
+  override, and changing or clearing the override invalidates stale cached PASS attestations
+  (across `gate`, `pre-push`, and the PR watcher), FAIL settlements, PR outcomes, follow-up
+  ancestor bases, and shard checkpoints for a different override.
+
 ## 1.22.0 — Antigravity CLI provider and availability-aware default routing
 
 Adds first-class support for Google's official Antigravity CLI (`agy` 1.5.22+) as a review

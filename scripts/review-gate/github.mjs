@@ -2,6 +2,7 @@ import { COMMENT_MARKER, LIMITS } from './constants.mjs';
 import { ensureCommitAvailable, inferAuthor, mergeBase, repoSlugFromRemote } from './git.mjs';
 import { applyRecordedDeferrals } from './dispositions.mjs';
 import { processTreeCleanupFailureCode, providerCleanupFailureRecord, runProcess, safetyPauseReason } from './process.mjs';
+import { activeBranchOverrideDigest, formatReviewOverride } from './overrides.mjs';
 import { formatProviderFallback } from './usageLimits.mjs';
 import {
   attestationIdentity,
@@ -103,6 +104,8 @@ function compactOutcomeResult(result) {
     lineage: result.lineage,
     reportId: result.reportId,
     ...(result.providerSelection ? { providerSelection: result.providerSelection } : {}),
+    ...(result.reviewOverride ? { reviewOverride: result.reviewOverride } : {}),
+    ...(result.reviewOverrideDigest ? { reviewOverrideDigest: result.reviewOverrideDigest } : {}),
     ...(result.providerFallback ? { providerFallback: result.providerFallback } : {}),
     // Review account labels, never their folders.
     ...(result.accounts ? { accounts: result.accounts } : {}),
@@ -225,6 +228,7 @@ export function renderGateComment(result) {
     `- Risk: ${result.risk || 'unknown'}`,
     `- Gate: ${identity.gateVersion || 'unknown'} / charter ${identity.charterVersion || 'unknown'}`,
     ...(result.providerSelection?.length ? [`- Selected providers: ${result.providerSelection.join(', ')}${result.providerSelection.length === 1 ? ' (single-provider review; no cross-model diversity)' : ''}`] : []),
+    ...(result.reviewOverride ? [`- Temporary ${result.reviewOverride.scope === 'one-shot' ? 'one-shot' : 'branch'} override: ${githubText(formatReviewOverride(result.reviewOverride), 300)}`] : []),
     ...(result.providerFallback?.dropped?.length ? [`- ${githubText(formatProviderFallback(result.providerFallback), 300)}`] : []),
     // No account line (1.21.1): a comment is as public as its repository, and
     // the accounts a person reviews with are their own setup. The local
@@ -385,9 +389,17 @@ export async function syncPullRequests({
       headSha: pr.headRefOid,
       policyDigest: context.policy.policyDigest,
     });
+    const overrideDigestFor = async (baseSha) => activeBranchOverrideDigest(context.paths, {
+      baseSha,
+      branch: pr.headRefName,
+      installedConfig: context.policy?.config ?? {},
+      now: now(),
+    });
     let result;
     const setupIdentity = identity;
     let previousOutcome;
+    let expectedOverrideDigest = null;
+    let overrideIncompatible = false;
     let attempted = false;
     let stateError;
     try {
@@ -395,7 +407,17 @@ export async function syncPullRequests({
     } catch (error) {
       stateError = error;
     }
-    if (previousOutcome?.status === 'error' && !retryDue(previousOutcome, now())) {
+    try {
+      expectedOverrideDigest = await overrideDigestFor(identity.baseSha);
+    } catch (error) {
+      overrideIncompatible = true;
+      stateError ||= error;
+    }
+    const outcomeMatchesOverride = (outcome) => {
+      if (overrideIncompatible) return outcome?.result?.reviewOverrideDigest === 'incompatible';
+      return (outcome?.result?.reviewOverrideDigest ?? null) === (expectedOverrideDigest ?? null);
+    };
+    if (previousOutcome?.status === 'error' && outcomeMatchesOverride(previousOutcome) && !retryDue(previousOutcome, now())) {
       result = previousOutcome.result;
     }
     try {
@@ -416,25 +438,38 @@ export async function syncPullRequests({
             policyDigest: context.policy.policyDigest,
           });
           previousOutcome = undefined;
+          expectedOverrideDigest = null;
+          overrideIncompatible = false;
           stateError = undefined;
           try {
             previousOutcome = await readOutcome(context.paths, identity);
           } catch (error) {
             stateError = error;
           }
-        }
-        try {
-          result = await readAttestation(context.paths, identity);
-        } catch (error) {
-          if (error instanceof SyntaxError) {
-            await removeAttestation(context.paths, identity);
-          } else {
+          try {
+            expectedOverrideDigest = await overrideDigestFor(identity.baseSha);
+          } catch (error) {
+            overrideIncompatible = true;
             stateError ||= error;
           }
         }
-        if (!result && ['fail', 'needs_native_evidence'].includes(previousOutcome?.status)) {
+        if (!overrideIncompatible) {
+          try {
+            const attested = await readAttestation(context.paths, identity);
+            if (attested && (attested.reviewOverrideDigest ?? null) === (expectedOverrideDigest ?? null)) {
+              result = attested;
+            }
+          } catch (error) {
+            if (error instanceof SyntaxError) {
+              await removeAttestation(context.paths, identity);
+            } else {
+              stateError ||= error;
+            }
+          }
+        }
+        if (!result && outcomeMatchesOverride(previousOutcome) && ['fail', 'needs_native_evidence'].includes(previousOutcome?.status)) {
           result = previousOutcome.result;
-        } else if (!result && previousOutcome && !retryDue(previousOutcome, now())) {
+        } else if (!result && outcomeMatchesOverride(previousOutcome) && previousOutcome && !retryDue(previousOutcome, now())) {
           result = previousOutcome.result;
         } else if (!result) {
           if (await shouldYield()) break;
@@ -460,19 +495,38 @@ export async function syncPullRequests({
     } catch (error) {
       if (await pauseForUnverifiedProcessTree(context, error, pause)) throw error;
       attempted = true;
+      const digestMarker = overrideIncompatible ? 'incompatible' : expectedOverrideDigest;
       result = {
         status: 'error',
         identity,
         risk: 'unknown',
         summary: `The local review could not complete and did not produce an attestation: ${(error?.message || String(error)).slice(0, 1000)}`,
         findings: [],
+        ...(digestMarker ? { reviewOverrideDigest: digestMarker } : {}),
       };
     }
     if (shouldStop()) throw new Error('GitHub review synchronization interrupted for watcher shutdown.');
+    const isOverrideSuperseded = async () => {
+      let currentOverrideDigest = null;
+      let currentIncompatible = false;
+      try {
+        currentOverrideDigest = await overrideDigestFor(identity.baseSha);
+      } catch {
+        currentIncompatible = true;
+      }
+      const expectedMarker = currentIncompatible ? 'incompatible' : (currentOverrideDigest ?? null);
+      return (result.reviewOverrideDigest ?? null) !== expectedMarker;
+    };
+    if (await isOverrideSuperseded()) {
+      progress(`PR #${pr.number} temporary branch override changed while ${attempted ? 'reviewing' : 'preparing'}; discarding superseded result for the next cycle.`);
+      outcomes.push({ pr: pr.number, status: 'superseded', published: false });
+      continue;
+    }
     if (result.status === 'pass') {
       await removeOutcome(context.paths, identity);
     } else if (attempted) {
-      const attempts = (previousOutcome?.attempts || 0) + 1;
+      const priorAttempts = outcomeMatchesOverride(previousOutcome) ? (previousOutcome?.attempts || 0) : 0;
+      const attempts = priorAttempts + 1;
       await writeOutcome(context.paths, identity, {
         status: result.status,
         attempts,
@@ -487,6 +541,14 @@ export async function syncPullRequests({
       // time (gate self-review, 1.8.0). A lookup failure publishes NOTHING —
       // a comment that omits a recorded decision is worse than a late one.
       const publishedResult = await applyDeferrals(context.paths, result);
+      // Re-check override freshness right before publishing for both attempted
+      // and reused results so a comment never publishes an override that
+      // changed or expired after the verdict was read.
+      if (await isOverrideSuperseded()) {
+        progress(`PR #${pr.number} temporary branch override changed before publishing; discarding superseded result for the next cycle.`);
+        outcomes.push({ pr: pr.number, status: 'superseded', published: false });
+        continue;
+      }
       published = await publish(
         context.repoRoot,
         repoSlug,

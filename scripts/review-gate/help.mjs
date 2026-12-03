@@ -18,6 +18,8 @@ Start here:
 Review:
   gate [--base REF] [--head REF] [--branch NAME]
        [--author auto|claude|antigravity|codex|grok|human] [--risk low|medium|high]
+       [--provider auto|claude|antigravity|codex|p1,p2[,p3]]
+       [--model MODEL|provider:MODEL[,...]] [--effort LEVEL|provider:LEVEL[,...]]
        [--intent TEXT] [--native-evidence TEXT] [--force] [--dry-run] [--json]
        [--detach [--log PATH]] [--state-root PATH] [--accounts FILE]
   defer --report ID --finding ID[,ID...]|all --reason TEXT
@@ -57,6 +59,21 @@ Configure providers and per-provider model/effort/maxEffort in .rove-sentinel.js
 then install from your trusted stable checkout. doctor --project-config probes
 the desired configuration; plain doctor uses installed policy. The grok author label does
 not enable a Grok provider. Uncommitted changes are not reviewed.
+
+Temporary PR/branch provider overrides (never written to repository files or defaults):
+  gate --provider codex                         Use Codex for every round of this branch/base
+  gate --provider codex --model gpt-6.2-sol --effort xhigh
+  gate --provider claude,codex                  Cross-model review with Claude + Codex only
+  gate --provider auto                          Clear the branch override and return to defaults
+Overrides stay bound to the branch and merge-base in Sentinel's local state across follow-up
+rounds, git push, and PR watcher syncs (for up to 30 days) until the branch name or merge-base
+changes (for example a new branch, a branch off a newer base, or rebasing/merging the base
+branch into this branch) or --provider auto clears them. Passing any of
+--provider/--model/--effort replaces the branch's temporary override; --dry-run previews
+without saving or deleting state; a detached HEAD without --branch applies one-shot only.
+Installed policy guardrails still apply (for example, providers: "both" still requires at least
+two providers, and explicit single-provider policy refuses switching providers). status lists
+active branch overrides.
 
 A local installation (install --local) keeps nothing in the repository's files: run
 it from a Sentinel installed outside the repository (npm install --global, or a folder

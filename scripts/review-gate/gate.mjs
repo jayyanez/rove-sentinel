@@ -48,7 +48,16 @@ import {
   resetProviderCleanupLatch,
 } from './process.mjs';
 import { detectSubscriptions, providerHoldRefusal } from './subscriptions.mjs';
-import { PROVIDERS, modelSettings, prefersCodexPeer, selectProviders, validateModelClients } from './modelSettings.mjs';
+import {
+  PROVIDERS,
+  formatProviderMode,
+  isExplicitProviderSubset,
+  modelSettings,
+  prefersCodexPeer,
+  selectProviders,
+  validateModelClients,
+} from './modelSettings.mjs';
+import { formatReviewOverride, resolveBranchOverride } from './overrides.mjs';
 import {
   USAGE_LIMIT_HALT_CODE,
   clearProviderHolds,
@@ -100,6 +109,7 @@ import {
   hashText,
   normalizeRepositoryIdentity,
   readAttestation,
+  readBranchOverride,
   readDispositions,
   readBranchReviews,
   readLineageReviews,
@@ -109,9 +119,12 @@ import {
   removeDisposition,
   recordLineageReview,
   removeAttestation,
+  removeBranchOverride,
+  removeOutcome,
   removeShardCheckpoint,
   stateRootFor,
   writeAttestation,
+  writeBranchOverride,
   writeReport,
   writeShardCheckpoint,
 } from './storage.mjs';
@@ -385,7 +398,7 @@ export async function settleShardWave(shards, runShard, {
  * identity the checkpoint is stored under.
  */
 export function shardAssignmentDigest({
-  shard, provider, round, followUpBaseSha = null, priorBlocking = [], patchDigest, branch = null, author = null, risk = null, prIntent = '',
+  shard, provider, round, followUpBaseSha = null, priorBlocking = [], patchDigest, branch = null, author = null, risk = null, prIntent = '', reviewOverrideDigest = null,
 }) {
   const blockers = (findings) => (findings || []).map((finding) => [finding.priority, finding.file, finding.title]);
   return hashText(JSON.stringify({
@@ -405,6 +418,7 @@ export function shardAssignmentDigest({
     author,
     risk,
     ...(prIntent ? { prIntentDigest: hashText(prIntent, 32) } : {}),
+    ...(reviewOverrideDigest ? { reviewOverrideDigest } : {}),
     priorBlocking: blockers(priorBlocking),
     reverifyBlockers: blockers(shard.reverifyBlockers),
     unassignedBlockers: blockers(shard.unassignedBlockers),
@@ -1184,7 +1198,7 @@ function settledFromOf(source) {
  * when a recorded deferral follows a renamed file. Pure.
  */
 export function settleSourceMismatch(report, {
-  identity, branch, author, risk, round, followUpBaseSha, deferrals = new Map(), prIntentDigest = null, pendingRenames = false,
+  identity, branch, author, risk, round, followUpBaseSha, deferrals = new Map(), prIntentDigest = null, pendingRenames = false, reviewOverrideDigest = null,
 }) {
   if (!report || typeof report !== 'object') return 'no report';
   if (report.status !== 'fail') return `its status is ${report.status}`;
@@ -1194,6 +1208,9 @@ export function settleSourceMismatch(report, {
   if ((report.branch ?? null) !== (branch ?? null)) return 'its branch differs';
   if (report.author !== author) return 'its author differs';
   if (report.risk !== risk) return 'its risk differs';
+  if ((report.reviewOverrideDigest ?? null) !== (reviewOverrideDigest ?? null)) {
+    return 'its temporary provider/model override differs';
+  }
   // A rerun that states no intent (as the printed defer command does) settles;
   // one that states another intent than the round read is reviewed with it.
   if (prIntentDigest && (report.prIntentDigest ?? null) !== prIntentDigest) return 'the rerun states another intent';
@@ -1213,11 +1230,11 @@ export function settleSourceMismatch(report, {
 
 // Which provider and account reviewed is the settled round's, never this
 // rerun's selection: no provider runs here.
-const REVIEW_EVIDENCE_FIELDS = ['providerFallback', 'accounts', 'accountFallbacks'];
+const REVIEW_EVIDENCE_FIELDS = ['providerFallback', 'accounts', 'accountFallbacks', 'reviewOverride', 'reviewOverrideDigest'];
 
 /** The report fields of a settling run, before its outcome (1.21.1). */
 function settleReportBase({
-  source, identity, branch, author, risk, files, excludedFiles, metadataOnlyFiles, stats, reviewPolicy, round,
+  source, identity, branch, author, risk, files, excludedFiles, metadataOnlyFiles, stats, reviewPolicy, effectiveConfig, round,
   followUpBaseSha, priorBlocking, deferrals, lateDiscoveriesUsed, repairRoundsUsed,
 }) {
   return {
@@ -1240,7 +1257,7 @@ function settleReportBase({
     providerSelection: Array.isArray(source.providerSelection) ? source.providerSelection : [],
     providerSelectionVerified: source.providerSelectionVerified ?? false,
     modelDiversity: source.modelDiversity ?? 'no-model-review',
-    modelSettings: modelSettings(reviewPolicy.config),
+    modelSettings: source.modelSettings ?? modelSettings(effectiveConfig ?? reviewPolicy.config),
     ...Object.fromEntries(REVIEW_EVIDENCE_FIELDS.filter((field) => source[field]).map((field) => [field, source[field]])),
   };
 }
@@ -1616,6 +1633,9 @@ async function runGateWithLease({
   branch: branchOverride,
   author: authorOverride = 'auto',
   risk: riskOverride,
+  provider: providerOverride,
+  model: modelOverride,
+  effort: effortOverride,
   nativeEvidence,
   prIntent = '',
   force = false,
@@ -1698,6 +1718,40 @@ async function runGateWithLease({
     headSha,
     policyDigest: reviewPolicy.policyDigest,
   });
+  const isRestart = Boolean(providerFallback || accountFallback);
+  const hasCliOverride = providerOverride !== undefined || modelOverride !== undefined || effortOverride !== undefined;
+  const storedOverride = branch
+    ? await readBranchOverride(context.paths, { baseSha, branch }, { removeCorrupt: !dryRun })
+    : null;
+  const resolvedOverride = resolveBranchOverride({
+    cli: hasCliOverride ? { provider: providerOverride, model: modelOverride, effort: effortOverride } : null,
+    stored: hasCliOverride ? null : storedOverride,
+    installedConfig: reviewPolicy.config,
+    branch,
+  });
+  let previousOverrideDigest = null;
+  if (storedOverride) {
+    try {
+      previousOverrideDigest = resolveBranchOverride({
+        stored: storedOverride,
+        installedConfig: reviewPolicy.config,
+        branch,
+      }).reviewOverrideDigest;
+    } catch {
+      previousOverrideDigest = 'incompatible';
+    }
+  }
+  const branchOverrideChanged = Boolean(branch) && hasCliOverride && previousOverrideDigest !== resolvedOverride.reviewOverrideDigest;
+  const effectiveConfig = resolvedOverride.effectiveConfig;
+  const reviewOverride = resolvedOverride.reviewOverride;
+  const reviewOverrideDigest = resolvedOverride.reviewOverrideDigest;
+  if (hasCliOverride && resolvedOverride.clear && branch && !dryRun && !isRestart) {
+    await removeBranchOverride(context.paths, { baseSha, branch });
+    if (storedOverride) {
+      progress(`Cleared temporary branch override for ${branch} (${baseSha.slice(0, 12)}); returning to installed policy defaults.`);
+    }
+  }
+  let staleAttestation = false;
   if (!force && !dryRun) {
     let existing;
     try {
@@ -1707,7 +1761,13 @@ async function runGateWithLease({
       await removeAttestation(context.paths, identity);
     }
     if (existing) {
-      return { ...existing, cached: true, reportId: existing.reportId ?? null };
+      if ((existing.reviewOverrideDigest ?? null) === (reviewOverrideDigest ?? null)) {
+        if (hasCliOverride && resolvedOverride.active && branch && !isRestart) {
+          await writeBranchOverride(context.paths, { baseSha, branch }, resolvedOverride.record);
+        }
+        return { ...existing, cached: true, reportId: existing.reportId ?? null };
+      }
+      staleAttestation = true;
     }
   } else if (force && !dryRun) {
     await removeAttestation(context.paths, identity);
@@ -1731,7 +1791,7 @@ async function runGateWithLease({
     changedLines: stats.changedLines,
     override: riskOverride,
   });
-  const providerMode = reviewPolicy.config.providers ?? 'auto';
+  const providerMode = resolvedOverride.effectiveProviderMode;
   // A held provider (its usage limit, or a failure the review fell back
   // from) is left out under `auto` until its hold expires; a usage limit
   // refuses an explicit requirement. `--force` tries every provider again;
@@ -1769,7 +1829,12 @@ async function runGateWithLease({
   if (lineageReviews.some((review) => review.headSha !== headSha)) {
     try {
       followUpBaseSha = await selectFollowUpBase(context.repoRoot, lineageReviews, headSha, {
-        reviewCheck: async (review) => Boolean(review.reportId && await readReport(context.paths, review.reportId)),
+        reviewCheck: async (review) => {
+          if (!review.reportId) return false;
+          const report = await readReport(context.paths, review.reportId);
+          if (!report) return false;
+          return (report.reviewOverrideDigest ?? null) === (reviewOverrideDigest ?? null);
+        },
       });
       if (followUpBaseSha) {
         followUpPatch = await readPatch(context.repoRoot, followUpBaseSha, headSha);
@@ -1856,7 +1921,7 @@ async function runGateWithLease({
     existingFiles: await filesAtHead(context.repoRoot, headSha, [...deferrals.values()].map((record) => record?.file)),
   });
   const settleFrom = settleSource && settleSourceMismatch(settleSource, {
-    identity, branch, author, risk: risk.level, round, followUpBaseSha, deferrals, prIntentDigest, pendingRenames,
+    identity, branch, author, risk: risk.level, round, followUpBaseSha, deferrals, prIntentDigest, pendingRenames, reviewOverrideDigest,
   }) === null ? settleSource : null;
   let settledLanes = handedLanesFor(inheritedLanes, identity);
   // Set when this round had to run the lanes again because the result it
@@ -1869,7 +1934,7 @@ async function runGateWithLease({
   if (settleFrom) {
     const settle = {
       context, source: settleFrom, sourceRecord: ownRecord, identity, lineage, branch, author, headSha, baseSha,
-      files, excludedFiles, metadataOnlyFiles, stats, patch, followUpPatch, incrementFiles, reviewPolicy,
+      files, excludedFiles, metadataOnlyFiles, stats, patch, followUpPatch, incrementFiles, reviewPolicy, effectiveConfig,
       deterministicLanes, progress, round, followUpBaseSha, priorBlocking, deferrals, lateDiscoveriesUsed,
       repairRoundsUsed, risk, prIntentDigest,
     };
@@ -1879,8 +1944,12 @@ async function runGateWithLease({
         ...settleReportBase(settle),
         round,
         settlesFrom: settledFromOf(settleFrom).reportId,
+        ...(resolvedOverride.clear ? { reviewOverrideCleared: true } : {}),
         ...(typeof prIntent === 'string' && prIntent.trim() ? { prIntent: prIntent.trim() } : {}),
       };
+    }
+    if (hasCliOverride && resolvedOverride.active && branch && !isRestart) {
+      await writeBranchOverride(context.paths, { baseSha, branch }, resolvedOverride.record);
     }
     // A settlement that cannot stand hands its lane result to the fresh
     // review below, which reads the records as they now are.
@@ -1899,7 +1968,9 @@ async function runGateWithLease({
   // recorded label name the wrong account: refused before any provider work.
   // Only a provider the requirement lets this review use: a codex
   // requirement never runs Claude, whatever its accounts or token.
-  const usableProviders = PROVIDERS.includes(providerMode) ? [providerMode] : PROVIDERS;
+  const usableProviders = isExplicitProviderSubset(providerMode)
+    ? providerMode
+    : PROVIDERS.includes(providerMode) ? [providerMode] : PROVIDERS;
   for (const provider of accountProviders.filter((candidate) => usableProviders.includes(candidate))) {
     const refusal = accountOverrideRefusal(provider, process.env);
     if (refusal) throw new Error(refusal);
@@ -1950,7 +2021,7 @@ async function runGateWithLease({
   }
   if (subscriptions) {
     const before = [...subscriptions.selected];
-    selectedProviders = validateModelClients(reviewPolicy.config, subscriptions);
+    selectedProviders = validateModelClients(effectiveConfig, subscriptions);
     for (const provider of before.filter((candidate) => !selectedProviders.includes(candidate))) {
       progress(`Skipping incompatible ${provider} CLI: ${subscriptions.availability[provider]?.error || 'unsupported client version'}`);
     }
@@ -1967,6 +2038,25 @@ async function runGateWithLease({
     accountAlternatives[provider] = ranked.slice(1).map((account) => account.label);
     if (ranked[0].authorOwn) {
       progress(`No other ${provider} account is usable; this review uses the author's own ${provider} account "${ranked[0].label}".`);
+    }
+  }
+  if (!dryRun && !isRestart) {
+    if (hasCliOverride && resolvedOverride.active) {
+      if (branch) {
+        await writeBranchOverride(context.paths, { baseSha, branch }, resolvedOverride.record);
+        progress(`Temporary branch override active for ${branch} (${baseSha.slice(0, 12)}): ${formatReviewOverride(reviewOverride)}.`);
+      } else {
+        progress(`Temporary one-shot override active (detached HEAD; not persisted): ${formatReviewOverride(reviewOverride)}.`);
+      }
+    } else if (!hasCliOverride && resolvedOverride.active) {
+      progress(`Using temporary branch override for ${branch} (${baseSha.slice(0, 12)}): ${formatReviewOverride(reviewOverride)}.`);
+    }
+    if (staleAttestation) {
+      await removeAttestation(context.paths, identity);
+    }
+    if (staleAttestation || branchOverrideChanged) {
+      await removeShardCheckpoint(context.paths, identity);
+      await removeOutcome(context.paths, identity);
     }
   }
   if (Object.keys(accountSelection).length) {
@@ -2091,7 +2181,7 @@ async function runGateWithLease({
     return fallbackStop(await buildFailClosedError({
       paths: context.paths,
       baseReport,
-      summary: `${providers.join(' and ')} reported ${providers.length > 1 ? 'their' : 'its'} subscription usage limit during the review; this round's evidence was discarded and the gate failed closed${providerMode === 'auto' ? '' : `. The explicit provider requirement ${providerMode} does not fall back to another provider`}.`,
+      summary: `${providers.join(' and ')} reported ${providers.length > 1 ? 'their' : 'its'} subscription usage limit during the review; this round's evidence was discarded and the gate failed closed${providerMode === 'auto' ? '' : `. The explicit provider requirement ${formatProviderMode(providerMode)} does not fall back to another provider`}.`,
       errors: [
         ...usageLimitHits.map((hit) => `${hit.provider}: ${hit.message}${hit.resetAt ? ` (resets ${new Date(hit.resetAt).toISOString()})` : ''}`),
         ...errors,
@@ -2142,7 +2232,8 @@ async function runGateWithLease({
     providerSelection: selectedProviders,
     providerSelectionVerified: Boolean(subscriptions),
     modelDiversity: selectedProviders.length > 1 ? 'multiple-providers' : selectedProviders.length === 1 ? 'single-provider' : 'no-model-review',
-    modelSettings: modelSettings(reviewPolicy.config),
+    modelSettings: modelSettings(effectiveConfig),
+    ...(reviewOverride ? { reviewOverride, reviewOverrideDigest } : {}),
     providerExecutions,
     ...(providerFallbackEvidence ? { providerFallback: providerFallbackEvidence } : {}),
     ...accountEvidence,
@@ -2151,6 +2242,7 @@ async function runGateWithLease({
     return {
       status: 'planned',
       ...baseReport,
+      ...(resolvedOverride.clear ? { reviewOverrideCleared: true } : {}),
       ...(typeof prIntent === 'string' && prIntent.trim() ? { prIntent: prIntent.trim() } : {}),
     };
   }
@@ -2170,7 +2262,8 @@ async function runGateWithLease({
       providers: [],
       reportId: report.id,
       providerSelection: selectedProviders,
-      modelSettings: modelSettings(reviewPolicy.config),
+      modelSettings: modelSettings(effectiveConfig),
+      ...(reviewOverride ? { reviewOverride, reviewOverrideDigest } : {}),
     });
   }
 
@@ -2244,7 +2337,7 @@ async function runGateWithLease({
       inlineMaterial,
     });
 
-    bundle.modelConfig = reviewPolicy.config;
+    bundle.modelConfig = effectiveConfig;
     bundle.providerExecutions = providerExecutions;
     // Each provider process gets its account's folder in its environment;
     // nothing else of the bundle carries it.
@@ -2354,7 +2447,7 @@ async function runGateWithLease({
     // reviewed again. Candidates are adjudicated afresh either way.
     const patchDigest = hashText(patch, 64);
     const assignments = shards.map((shard, index) => shardAssignmentDigest({
-      shard, provider: shardProviders[index], round, followUpBaseSha, priorBlocking: priorBlockingList, patchDigest, branch, author, risk: risk.level, prIntent,
+      shard, provider: shardProviders[index], round, followUpBaseSha, priorBlocking: priorBlockingList, patchDigest, branch, author, risk: risk.level, prIntent, reviewOverrideDigest,
     }));
     // The restart after a usage limit starts from scratch, as --force does.
     const checkpoint = force || providerFallback || accountFallback ? null : await readShardCheckpoint(context.paths, identity).catch(() => null);
@@ -3200,7 +3293,7 @@ async function runGateWithLease({
       headSha,
       reportId: report.id,
       providerSelection: selectedProviders,
-      modelSettings: modelSettings(reviewPolicy.config),
+      modelSettings: modelSettings(effectiveConfig),
       status,
       blockingFindings: [
         ...[...verified, ...(evidenceAccepted ? [] : native)].map((finding) => ({
@@ -3241,7 +3334,8 @@ async function runGateWithLease({
       ...accountEvidence,
       reportId: report.id,
       providerSelection: selectedProviders,
-      modelSettings: modelSettings(reviewPolicy.config),
+      modelSettings: modelSettings(effectiveConfig),
+      ...(reviewOverride ? { reviewOverride, reviewOverrideDigest } : {}),
       lineage,
       followUpBaseSha,
       shards: report.shards,
@@ -3352,11 +3446,19 @@ function fallbackEvidence({ dropped, reason, resetAt, retryAfter, message }) {
 
 export function formatGateResult(result) {
   const head = result.identity?.headSha?.slice(0, 12) || 'unknown';
+  const overrideLine = result.reviewOverride
+    ? `Temporary ${result.reviewOverride.scope === 'one-shot' ? 'one-shot' : 'branch'} override: ${formatReviewOverride(result.reviewOverride)}`
+    : '';
   if (result.status === 'planned') {
+    const planSuffix = overrideLine
+      ? ` ${overrideLine}.`
+      : result.reviewOverrideCleared
+        ? ' Clears temporary branch override (returns to installed policy defaults).'
+        : '';
     if (result.settlesFrom) {
-      return `PLAN ${head}: ${result.risk} risk; ${result.round || 'full'} round; settles from report ${result.settlesFrom} of this exact head with the recorded deferrals, without a reviewer, unless a lane that had hits cannot run to completion or an applied deferral is removed first (gate --force reviews it afresh).`;
+      return `PLAN ${head}: ${result.risk} risk; ${result.round || 'full'} round; settles from report ${result.settlesFrom} of this exact head with the recorded deferrals, without a reviewer, unless a lane that had hits cannot run to completion or an applied deferral is removed first (gate --force reviews it afresh).${planSuffix}`;
     }
-    return `PLAN ${head}: ${result.risk} risk; ${result.round || 'full'} round; ${result.plan.reviewers.join(' + ') || 'no'} reviewers; up to ${result.plan.maxShards ?? 0} shard(s); coordinator ${result.plan.coordinator || 'none'}.`;
+    return `PLAN ${head}: ${result.risk} risk; ${result.round || 'full'} round; ${result.plan.reviewers.join(' + ') || 'no'} reviewers; up to ${result.plan.maxShards ?? 0} shard(s); coordinator ${result.plan.coordinator || 'none'}.${planSuffix}`;
   }
   const dismissed = (result.dismissedFindings || (result.findings || []).filter((finding) => finding.disposition === 'dismissed'));
   const dismissedLines = dismissed.map(
@@ -3373,7 +3475,7 @@ export function formatGateResult(result) {
     : '';
   const stages = formatStages(result.stages);
   const selection = result.providerSelection?.length ? `Providers: ${result.providerSelection.join(' + ')}${result.providerSelection.length === 1 ? ' (single-provider review; no cross-model diversity)' : ''}` : '';
-  const trailer = [selection, formatProviderFallback(result.providerFallback), ...formatAccounts(result), stages, ...dismissedLines].filter(Boolean).join('\n');
+  const trailer = [selection, overrideLine, formatProviderFallback(result.providerFallback), ...formatAccounts(result), stages, ...dismissedLines].filter(Boolean).join('\n');
   if (result.status === 'pass') {
     const cache = result.cached ? ' (cached exact-SHA attestation)' : '';
     const advisories = (result.findings || []).filter((finding) => finding.disposition === 'advisory');
