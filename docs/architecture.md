@@ -154,12 +154,15 @@ Installed model/effort settings and bounded escalation are described in
 via `gate --provider`, `--model`, and `--effort` are stored in Sentinel's local
 state (`branch-overrides/`) keyed strictly by `(baseSha, branch)` so follow-up
 rounds, `git push` reviews, and PR watcher syncs inherit them automatically
-without modifying repository files or defaults (expiring after 30 days or when
-the branch name or merge-base changes). An override digest is recorded
-in reports, attestations, outcomes, settlement checks, follow-up ancestor
-selection, `pre-push`, the PR watcher, and shard assignment digests so
-switching or clearing overrides always invalidates stale cached results from
-another provider, model, or effort.
+without modifying repository files or defaults (records expire after 30 days).
+The branch name and merge base act as lookup keys rather than deletion triggers:
+moving to a different branch or merge base stops matching the earlier record,
+and returning to the same `(baseSha, branch)` before 30-day retention removes it
+applies that record again unless cleared with `--provider auto`. An override
+digest is recorded in reports, attestations, outcomes, settlement checks,
+follow-up ancestor selection, `pre-push`, the PR watcher, and shard assignment
+digests so switching or clearing overrides always invalidates stale cached
+results from another provider, model, or effort.
 
 Deterministic lanes run beside the model review, with no model call, and
 report hits on added lines (plus newly introduced hard syntax/undefined-name

@@ -22,8 +22,10 @@ and data controls for your own provider accounts.
 
 Repository content is untrusted reviewer input. Instructions inside a proposed
 change cannot replace the installed policy. Temporary branch/PR-scoped CLI
-overrides (`--provider`, `--model`, `--effort`, 1.23.0) live strictly in local
-Sentinel state outside the repository, remain bounded by the installed policy's
+overrides (`--provider`, `--model`, `--effort`, 1.23.0) are stored in Sentinel's
+local state directory outside the checkout by default (keep any custom
+`--state-root` outside the checkout so `branch-overrides/` files are never
+included in a commit), remain bounded by the installed policy's
 provider guardrails (`providers: "both"` still requires at least two providers;
 an explicit single-provider policy refuses switching providers; model/effort and
 CLI version validation remain fail-closed; API billing stays blocked), and are

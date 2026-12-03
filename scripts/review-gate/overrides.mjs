@@ -248,6 +248,10 @@ function validateAndBuildEffective({ providers, models, installedConfig = {}, br
       delete base.roles;
       if (patch.model !== undefined) base.model = patch.model;
       if (patch.effort !== undefined) base.effort = patch.effort;
+      const legacyClaude = provider === 'claude' && typeof base.model === 'string' && /^claude-(?:opus|sonnet)-4-6(?:-|$)/.test(base.model);
+      if (patch.model !== undefined && patch.effort === undefined && legacyClaude && base.effort === 'xhigh') {
+        base.effort = 'high';
+      }
       if (typeof base.maxEffort === 'string') {
         if (
           patch.effort !== undefined
@@ -259,8 +263,7 @@ function validateAndBuildEffective({ providers, models, installedConfig = {}, br
         } else if (
           patch.model !== undefined
           && patch.effort !== 'xhigh'
-          && provider === 'claude'
-          && /^claude-(?:opus|sonnet)-4-6(?:-|$)/.test(patch.model)
+          && legacyClaude
           && base.maxEffort === 'xhigh'
         ) {
           base.maxEffort = 'high';
@@ -274,11 +277,11 @@ function validateAndBuildEffective({ providers, models, installedConfig = {}, br
     ...(canonicalProviders ? { providers: canonicalProviders } : {}),
     ...(canonicalModels ? { models: canonicalModels } : {}),
   };
-  const reviewOverrideDigest = hashText(JSON.stringify(record), 40);
   const reviewOverride = {
     scope: branch ? 'branch' : 'one-shot',
     ...record,
   };
+  const reviewOverrideDigest = hashText(JSON.stringify(reviewOverride), 40);
   const effectiveConfig = {
     ...installedConfig,
     providers: effectiveProviderMode,

@@ -600,6 +600,21 @@ export async function runPrePush({
       output(formatGateResult(response.result));
       reviewed += 1;
     }
+    // Re-verify every ref authorized by a retained attestation before returning:
+    // on a multi-ref push where another ref waited for a daemon review, a
+    // cached ref's branch override may have changed or expired during that wait.
+    for (const plan of plans) {
+      if (plan.deletion || plan.bypass || !plan.identity || !plan.attestation) continue;
+      if (plan.attestation.mode === 'skipped') continue;
+      const currentOverrideDigest = await activeBranchOverrideDigest(context.paths, {
+        baseSha: plan.identity.baseSha,
+        branch: plan.branch,
+        installedConfig: reviewPolicy?.config,
+      });
+      if ((plan.attestation.reviewOverrideDigest ?? null) !== (currentOverrideDigest ?? null)) {
+        throw new Error('The branch temporary provider/model override changed while this push was waiting; refusing to authorize the push with stale review evidence. Retry the push.');
+      }
+    }
     return { reviewed, bypassed };
   } finally {
     // ONE retention prune per invocation for the audit directory, UNCONDITIONAL

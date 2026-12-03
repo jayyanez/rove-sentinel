@@ -66,6 +66,7 @@ async function makeRepository(branch = 'claude/override-feature') {
   git(root, 'init', '-b', 'main');
   git(root, 'config', 'user.email', 'test@example.com');
   git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'commit.gpgSign', 'false');
   git(root, 'remote', 'add', 'origin', 'https://github.com/example/sentinel-override-test.git');
   git(root, 'add', '.');
   git(root, 'commit', '-m', 'base');
@@ -231,6 +232,31 @@ describe('temporary override parsing, validation, and policy guardrails', () => 
       effort: 'max',
       maxEffort: 'max',
     });
+
+    // Model-only switch to Claude 4.6 also clamps inherited effort: 'xhigh' to 'high'.
+    const legacyFromXhighEffort = resolveBranchOverride({
+      cli: { provider: 'claude', model: 'claude-opus-4-6' },
+      installedConfig: { providers: 'auto', models: { claude: { model: 'claude-opus-5-5', effort: 'xhigh', maxEffort: 'xhigh' } } },
+      branch: 'feat/test',
+    });
+    expect(profileFor('claude', 'Shard', legacyFromXhighEffort.effectiveConfig)).toMatchObject({
+      model: 'claude-opus-4-6',
+      effort: 'high',
+      maxEffort: 'high',
+    });
+
+    // Override digest includes scope so detached one-shot and named-branch overrides never collide.
+    const branchScoped = resolveBranchOverride({
+      cli: { provider: 'codex' },
+      installedConfig: { providers: 'auto' },
+      branch: 'feat/test',
+    });
+    const detachedScoped = resolveBranchOverride({
+      cli: { provider: 'codex' },
+      installedConfig: { providers: 'auto' },
+      branch: '',
+    });
+    expect(branchScoped.reviewOverrideDigest).not.toBe(detachedScoped.reviewOverrideDigest);
 
     // Rejects unsupported efforts fail-closed.
     expect(() => resolveBranchOverride({
@@ -898,13 +924,23 @@ describe('branch-scoped temporary overrides in runGate, pre-push, status, and PR
     expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { removeCorrupt: false })).toBeNull();
     expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch })).toBeNull();
 
-    // 2. Active override surviving only as .json.previous is discovered by listBranchOverrides.
+    // 2. Active override surviving only as .json.previous is discovered by listBranchOverrides,
+    // while a stray non-canonical filename copying the same payload is ignored.
     await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { providers: ['codex'] });
     await rename(file, `${file}.previous`);
+    const strayFile = path.join(paths.branchOverrides, 'stray-copy.json');
+    await atomicWriteJson(strayFile, {
+      schemaVersion: 1,
+      baseSha: repo.base,
+      branch: 'claude/stray-branch',
+      providers: ['claude'],
+      updatedAt: new Date().toISOString(),
+    });
     expect(await readBranchOverride(paths, { baseSha: repo.base, branch: repo.branch })).toMatchObject({ providers: ['codex'] });
     expect(await listBranchOverrides(paths)).toEqual([
       expect.objectContaining({ branch: repo.branch, baseSha: repo.base, providers: ['codex'] }),
     ]);
+    await rm(strayFile, { force: true });
 
     // 3. Dry-run does not delete a malformed override file.
     await rm(`${file}.previous`, { force: true });
@@ -1185,5 +1221,87 @@ describe('branch-scoped temporary overrides in runGate, pre-push, status, and PR
     expect(raced).toEqual([{ pr: 88, status: 'superseded', published: false }]);
     expect(publishSpy).not.toHaveBeenCalled();
     expect(await readOutcome(paths, identity)).toBeNull();
+
+    // PR watcher race on a REUSED PASS: if override changes between attestation read and publish
+    // (e.g. during applyDeferrals), the watcher discards the superseded PASS instead of publishing it.
+    await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { providers: ['codex'] });
+    const freshCodexPass = await runGate({
+      repoRoot: repo.root,
+      stateRoot,
+      base: repo.base,
+      head: repo.head,
+      branch: repo.branch,
+      policy: repo.policy,
+      provider: 'codex',
+      availableProviders: ['claude', 'antigravity', 'codex'],
+      reviewer,
+      scout: async () => ({ summary: 'No hypotheses', hypotheses: [] }),
+      deterministicLanes: async () => ({ lanes: [], findings: [] }),
+    });
+    expect(freshCodexPass.status).toBe('pass');
+    publishSpy.mockClear();
+    const reusedRace = await syncPullRequests({
+      context,
+      listPullRequests: async () => [pr],
+      ensureCommit: async () => {},
+      resolveMergeBase: async () => repo.base,
+      runGate: async () => { throw new Error('runGate must not run for reused PASS'); },
+      applyDeferrals: async (_paths: unknown, res: Record<string, unknown>) => {
+        await removeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch });
+        return res;
+      },
+      publish: publishSpy,
+    });
+    expect(reusedRace).toEqual([{ pr: 88, status: 'superseded', published: false }]);
+    expect(publishSpy).not.toHaveBeenCalled();
+
+    // Multi-ref pre-push: a cached PASS on ref 1 must be rejected before returning if its branch
+    // override changes during ref 2's processing (e.g. a concurrent docs-skip or daemon wait).
+    await writeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch }, { providers: ['codex'] });
+    git(repo.root, 'checkout', '-b', 'claude/docs-second-ref', repo.base);
+    await writeFile(path.join(repo.root, 'docs', 'extra.md'), '# Extra\n');
+    git(repo.root, 'add', '.');
+    git(repo.root, 'commit', '-m', 'docs only second ref');
+    const docsHead = git(repo.root, 'rev-parse', 'HEAD');
+    const multiRefInput = [
+      `refs/heads/${repo.branch} ${repo.head} refs/heads/${repo.branch} ${'0'.repeat(40)}`,
+      `refs/heads/claude/docs-second-ref ${docsHead} refs/heads/claude/docs-second-ref ${'0'.repeat(40)}`,
+    ].join('\n') + '\n';
+    await expect(runPrePush({
+      repoRoot: repo.root,
+      stateRoot,
+      remoteName: 'origin',
+      input: multiRefInput,
+      output: () => {},
+      attestDocsSkip: async (args: Record<string, unknown>) => {
+        // Override for ref 1 changes while ref 2 is being attested.
+        await removeBranchOverride(paths, { baseSha: repo.base, branch: repo.branch });
+        return await runGate({
+          repoRoot: args.repoRoot,
+          stateRoot: args.stateRoot,
+          base: (args.identity as { baseSha: string }).baseSha,
+          head: (args.identity as { headSha: string }).headSha,
+          branch: args.branch,
+          policy: args.policy,
+        });
+      },
+    })).rejects.toThrow(/temporary provider\/model override changed/i);
+
+    // Status exposes branchOverridesError when branchOverrides cannot be read as a directory.
+    const brokenStateRoot = await mkdtemp(path.join(os.tmpdir(), 'sentinel-override-status-err-'));
+    temporaryDirectories.push(brokenStateRoot);
+    const brokenContext = await createGateContext(repo.root, { stateRoot: brokenStateRoot });
+    await rm(brokenContext.paths.branchOverrides, { recursive: true, force: true });
+    await writeFile(brokenContext.paths.branchOverrides, 'not-a-directory', 'utf8');
+    const brokenStatus = await gateStatus(
+      { repoRoot: repo.root },
+      {
+        createContext: async () => brokenContext,
+        run: async () => ({ code: 1, stdout: '', stderr: '' }),
+      },
+    );
+    expect(brokenStatus.branchOverrides).toEqual([]);
+    expect(typeof brokenStatus.branchOverridesError).toBe('string');
+    expect(brokenStatus.branchOverridesError.length).toBeGreaterThan(0);
   });
 });

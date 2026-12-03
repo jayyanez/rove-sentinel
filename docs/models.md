@@ -137,12 +137,19 @@ When you want a different provider, model, or effort for **one PR only** without
 changing `.rove-sentinel.json` or reinstalling policy, pass `--provider`,
 `--model`, and/or `--effort` to `rove-sentinel gate` (for example
 `gate --provider codex --model gpt-6.2-sol --effort xhigh`, or
-`gate --provider claude,codex`). Sentinel binds that override to the current
-`(merge-base, branch)` in local state across follow-up rounds, `git push`, and
-PR watcher syncs (for up to 30 days) until the branch name or merge-base
-changes (new branch, rebase/merge onto a newer base) or `gate --provider auto`
-clears it, while enforcing the installed policy's provider guardrails, effort
-ceilings, and CLI compatibility checks. See
+`gate --provider claude,codex`). Sentinel stores that override in local state
+keyed by `(merge-base, branch)` (records expire after 30 days) so follow-up
+rounds, `git push`, and PR watcher syncs on that exact `(merge-base, branch)`
+inherit it automatically. Changing the branch name or merge base (for example a
+new branch, or rebasing/merging onto a newer base) switches to a different
+lookup key rather than deleting the earlier record, so returning to the same
+`(merge-base, branch)` before retention removes it applies the record again
+unless `gate --provider auto` clears it. Installed provider guardrails and CLI
+compatibility checks still apply; installed `maxEffort` ceilings are preserved
+by default, except that an explicit `--effort` above the installed ceiling (for
+example `--effort xhigh` when installed `maxEffort` is `high`) raises the
+temporary ceiling to that requested valid effort while leaving the installed
+policy unchanged. See
 [temporary provider and model overrides](usage.md#temporary-provider-and-model-overrides-for-a-pr).
 
 ## Check and apply a change

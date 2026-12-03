@@ -506,7 +506,7 @@ export async function syncPullRequests({
       };
     }
     if (shouldStop()) throw new Error('GitHub review synchronization interrupted for watcher shutdown.');
-    if (attempted) {
+    const isOverrideSuperseded = async () => {
       let currentOverrideDigest = null;
       let currentIncompatible = false;
       try {
@@ -515,11 +515,12 @@ export async function syncPullRequests({
         currentIncompatible = true;
       }
       const expectedMarker = currentIncompatible ? 'incompatible' : (currentOverrideDigest ?? null);
-      if ((result.reviewOverrideDigest ?? null) !== expectedMarker) {
-        progress(`PR #${pr.number} temporary branch override changed while reviewing; discarding superseded result for the next cycle.`);
-        outcomes.push({ pr: pr.number, status: 'superseded', published: false });
-        continue;
-      }
+      return (result.reviewOverrideDigest ?? null) !== expectedMarker;
+    };
+    if (await isOverrideSuperseded()) {
+      progress(`PR #${pr.number} temporary branch override changed while ${attempted ? 'reviewing' : 'preparing'}; discarding superseded result for the next cycle.`);
+      outcomes.push({ pr: pr.number, status: 'superseded', published: false });
+      continue;
     }
     if (result.status === 'pass') {
       await removeOutcome(context.paths, identity);
@@ -540,6 +541,14 @@ export async function syncPullRequests({
       // time (gate self-review, 1.8.0). A lookup failure publishes NOTHING —
       // a comment that omits a recorded decision is worse than a late one.
       const publishedResult = await applyDeferrals(context.paths, result);
+      // Re-check override freshness right before publishing for both attempted
+      // and reused results so a comment never publishes an override that
+      // changed or expired after the verdict was read.
+      if (await isOverrideSuperseded()) {
+        progress(`PR #${pr.number} temporary branch override changed before publishing; discarding superseded result for the next cycle.`);
+        outcomes.push({ pr: pr.number, status: 'superseded', published: false });
+        continue;
+      }
       published = await publish(
         context.repoRoot,
         repoSlug,

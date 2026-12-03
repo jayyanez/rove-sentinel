@@ -463,7 +463,12 @@ export async function listBranchOverrides(paths, { now = Date.now() } = {}) {
     } catch {
       continue;
     }
-    if (!branchOverrideFresh(value, now) || typeof value.baseSha !== 'string' || typeof value.branch !== 'string') continue;
+    if (
+      !branchOverrideFresh(value, now)
+      || typeof value.baseSha !== 'string'
+      || typeof value.branch !== 'string'
+      || primaryName !== branchOverrideFileName(value)
+    ) continue;
     records.push({
       branch: value.branch,
       baseSha: value.baseSha,
