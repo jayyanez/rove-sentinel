@@ -55,6 +55,23 @@ const shown = (value) => Math.floor(value * 10) / 10;
 // "gemini-4neon" is not.
 const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
 
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * The instant an ISO 8601 date and time with a zone names, in milliseconds,
+ * or NaN. Only that one form, and only a real calendar date and clock time:
+ * a parser that reads February 30 as March 2 is not asked.
+ */
+function isoTime(text) {
+  const match = ISO_TIME.exec(text);
+  if (!match) return Number.NaN;
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return Number.NaN;
+  if (hour > 23 || minute > 59 || second > 59) return Number.NaN;
+  return Date.parse(text);
+}
+
 /**
  * A window from the amount its answer gives, `{ usedPercent }` or
  * `{ remainingFraction }`, kept beside the percentage left so the floor is
@@ -71,9 +88,10 @@ function windowOf(window, amount, reset, now) {
   const unreset = { window, remainingPercent, resetAt: null, ...amount };
   // No reset named: the window counts as it is.
   if (reset === undefined || reset === null) return unreset;
-  const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? Date.parse(reset) : Number.NaN;
-  // A reset that is no time at all (unreadable, or outside the range of a
-  // date) leaves it unknown whether the amount still holds: not a window.
+  const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? isoTime(reset) : Number.NaN;
+  // A reset that is no time at all (unreadable, not a real date, or outside
+  // the range of one) leaves it unknown whether the amount still holds: not
+  // a window.
   if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
   if (ms === 0) return unreset;
   return ms > now ? { ...unreset, resetAt: new Date(ms).toISOString() } : null;
@@ -101,7 +119,17 @@ function reading(windows) {
   return usable.length ? { ...leastLeft(usable), windows: usable } : null;
 }
 
-const leastLeft = (windows) => windows.reduce((least, entry) => (entry.remainingPercent < least.remainingPercent ? entry : least));
+/**
+ * Whether `a` has less left than `b`, in the unit both were given in when it
+ * is the same one (the windows of one answer always are): two fractions, or
+ * two shares used, are compared as they are, never as percentages.
+ */
+function lessLeft(a, b) {
+  if (finite(a.remainingFraction) && finite(b.remainingFraction)) return a.remainingFraction < b.remainingFraction;
+  if (finite(a.usedPercent) && finite(b.usedPercent)) return a.usedPercent > b.usedPercent;
+  return a.remainingPercent < b.remainingPercent;
+}
+const leastLeft = (windows) => windows.reduce((least, entry) => (lessLeft(entry, least) ? entry : least));
 
 /**
  * A reading as of `now`: a window whose reported reset has passed has been
@@ -204,16 +232,23 @@ export function isLowAllowance(value, floorPercent = LIMITS.allowanceFloorPercen
 }
 
 /**
- * The window a reading is cited by. For a reading under the floor, the
- * window that is under it, in its own unit, with the least left: the one
- * the choice was made on, whatever the percentages say. Otherwise the window
- * with the least left.
+ * The window a reading is cited by, in every message and record. For a
+ * reading under the floor, the window that is under it, in its own unit,
+ * with the least left: the one the choice was made on, whatever the
+ * percentages say, with a percentage that is under the floor too. Otherwise
+ * the window with the least left.
  */
 export function citedWindow(value, floorPercent = 0) {
   if (!isObject(value)) return null;
   const windows = Array.isArray(value.windows) && value.windows.length ? value.windows : [value];
   const low = floorPercent > 0 ? windows.filter((entry) => lowWindow(entry, floorPercent)) : [];
-  return leastLeft(low.length ? low : windows);
+  if (!low.length) return leastLeft(windows);
+  const cited = leastLeft(low);
+  // Under the floor in its own unit, so its percentage is recorded and shown
+  // under it as well: a fraction a hair below the floor may convert to the
+  // floor itself.
+  const justUnder = floorPercent - floorPercent * Number.EPSILON;
+  return { ...cited, remainingPercent: Math.min(cited.remainingPercent, justUnder) };
 }
 
 /**
@@ -370,16 +405,35 @@ export function codexRateLimitsAnswer(stdout) {
   return isObject(answer.result) && !('error' in answer) ? answer.result : null;
 }
 
+/** How a provider's program is found: on PATH, or by its bare name for an injected runner (tests). */
+export function programResolver(run = runProcess) {
+  return run === runProcess ? resolveExecutable : async (name) => name;
+}
+
+/**
+ * A resolver that searches once per program name, for a caller that runs
+ * more than one detection: each asks only for the providers it probes, and
+ * a second request for one is answered from the first.
+ */
+export function resolveOnce(resolve) {
+  const found = new Map();
+  return (name, options) => {
+    if (!found.has(name)) found.set(name, Promise.resolve().then(() => resolve(name, options)));
+    return found.get(name);
+  };
+}
+
 /**
  * A provider's program as a provider detection starts it: the file its name
  * leads to on PATH alone (no package manager's folder), by its own absolute
  * path with every link followed, a file the user may execute, never a file
  * in `cwd` (Windows looks in the working directory first, and that directory
- * is a checkout), or null when PATH has none. An injected
+ * is a checkout), or null when PATH has none. A Windows app execution alias
+ * is not taken: its target cannot be read, so it is no file that was checked. An injected
  * runner (tests) is given the bare name.
  */
 export async function providerProgram(provider, { run = runProcess, env = process.env, cwd, resolve, platform = process.platform } = {}) {
-  const find = resolve ?? (run === runProcess ? resolveExecutable : async (name) => name);
+  const find = resolve ?? programResolver(run);
   // The search path as the system reads it: PATH, whatever its letter case
   // on Windows, and that exact name elsewhere.
   const search = { PATH: getEnvValue(env, 'PATH', { platform }) ?? '' };

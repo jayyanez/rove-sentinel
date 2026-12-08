@@ -131,17 +131,6 @@ export async function signedInAllowance(provider, { run = runProcess, repoRoot, 
 }
 
 /**
- * Each provider's program, resolved once, for a caller that runs more than
- * one detection (doctor): `{ claude: '<absolute path>', codex: null }`.
- */
-export async function providerPrograms(repoRoot, { run = runProcess, env = process.env, resolve } = {}) {
-  const safeEnv = strictSubscriptionEnvironment(env);
-  return Object.fromEntries(await Promise.all(PROVIDERS.map(async (provider) => [
-    provider, await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve }),
-  ])));
-}
-
-/**
  * Wait for EVERY probe, then fail: a probe's process-tree cleanup failure is
  * raised only once its siblings have finished, never while they still run
  * (and that failure before any other rejection).

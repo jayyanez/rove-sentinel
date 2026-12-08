@@ -12,9 +12,10 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
   the two windows of Codex's general limit; the least-left window deciding on the exact
   amounts; a window whose reset has passed not counted, when it is read or later, one that
-  names no reset (or the epoch) counted as it is, and one whose reset is no readable time not
-  counted while the windows beside it are; a reading under the floor cited by the window that
-  is under it, and never shown as having reached the floor; each CLI's answer found
+  names no reset (or the epoch) counted as it is, and one whose reset is no readable time, or
+  no real calendar date, not counted while the windows beside it are; a reading under the floor
+  cited by the window that is under it in the CLI's own unit, and never recorded or shown as
+  having reached the floor; each CLI's answer found
   among its output lines, a Codex answer that carries an error being one; no reading for a
   model no group lists, an answer of another shape, an error answer, a non-zero exit (after a
   well-formed answer too), a time limit and a missing program; no reading for a negative use or
@@ -28,7 +29,8 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   numbered answer or error arrives; each in the sign-in probe's directory; the provider's
   program resolved on `PATH` alone with the real resolver, never from the working directory
   even when `PATH` lists it, never through a link that points into it (also directly under a
-  volume root), the file itself returned with links followed, never from a package
+  volume root), the file itself returned with links followed, never a Windows app execution
+  alias, never from a package
   manager's folder that is not on `PATH`, never a file the user may not execute, with `PATH`
   read as the system does on each platform, and no process at all when `PATH` has none; one resolved
   program for a provider's version, sign-in probe and read, for the inherited login and for
@@ -66,8 +68,8 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   the text result and the cached PASS carry `allowance`; the GitHub comment names the provider
   and the reason and no amount or account; no hold is written.
 - **`doctor` and `status --allowance`:** readings per provider and per signed-in account (each
-  asked once, those of a provider the requirement leaves out included), one search per provider
-  for doctor's two detections, null when a CLI gives
+  asked once, those of a provider the requirement leaves out included), one search for each
+  provider doctor's two detections probe, made without holding back its other checks, null when a CLI gives
   none, no reading for a login a review would not accept (signed out, an API key), a window
   that reset while its CLI was answering not counted, and no process for a reading in a status
   that did not ask (none at all when no review account is configured).

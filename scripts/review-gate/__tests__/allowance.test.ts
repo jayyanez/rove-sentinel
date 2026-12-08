@@ -27,6 +27,7 @@ import {
   lowAllowanceRecord,
   providerProgram,
   readAllowance,
+  resolveOnce,
   subscriptionAllowance,
 } from '../allowance.mjs';
 import { normalizeConfig } from '../config.mjs';
@@ -38,7 +39,7 @@ import { gateStatus, providerAllowances, verifyPrerequisites } from '../install.
 import { runProcess } from '../process.mjs';
 import { ensureState, readReport } from '../storage.mjs';
 import { resolveExecutable } from '../toolLanes.mjs';
-import { detectSubscriptions, probeAccountSignIns, providerPrograms } from '../subscriptions.mjs';
+import { detectSubscriptions, probeAccountSignIns } from '../subscriptions.mjs';
 import { ProviderUsageLimitError, formatProviderFallback, readProviderHolds } from '../usageLimits.mjs';
 
 // Real repositories and Git worktrees: Windows needs more than the default.
@@ -198,6 +199,18 @@ describe('an allowance read from a provider CLI answer', () => {
     const tied = antigravityAllowance(agyUsage(0.1, hair), { models: ['gemini-4-neon'], now });
     expect(isLowAllowance(tied, 10)).toBe(true);
     expect(citedWindow(tied, 10)).toMatchObject({ window: '5-hour', remainingFraction: hair, resetAt: iso(now + 3_600_000) });
+    // Its recorded percentage is under the floor too, so no line shows the floor for it.
+    expect(citedWindow(tied, 10).remainingPercent).toBeLessThan(10);
+    expect(formatAllowance({ floorPercent: 10, providers: { antigravity: { ...citedWindow(tied, 10), leftOut: true } } }))
+      .toBe(`Allowance left (floor 10%): antigravity 9.9% (5-hour, resets ${iso(now + 3_600_000)}), left out.`);
+    // Two windows under the floor whose percentages are the same: the one with less left in the CLI's own unit is cited.
+    const smaller = 0.09999999999999998;
+    expect(smaller * 100).toBe(hair * 100 > smaller * 100 ? smaller * 100 : hair * 100);
+    for (const [weekly, session, cited] of [[hair, smaller, '5-hour'], [smaller, hair, 'weekly']] as Array<[number, number, string]>) {
+      expect(citedWindow(antigravityAllowance(agyUsage(weekly, session), { models: ['gemini-4-neon'], now }), 10)).toMatchObject({ window: cited, remainingFraction: smaller });
+    }
+    expect(citedWindow(claudeAllowance(claudeUsage(95, { five_hour: { utilization: 95.00000000000001, resets_at: iso(now + 60_000) } }), { now }), 10))
+      .toMatchObject({ window: '5-hour' });
     expect(describeAllowance(citedWindow(tied, 10), { below: 10 })).toBe(`9.9% of its 5-hour allowance left (resets ${iso(now + 3_600_000)})`);
     expect(lowAllowanceRecord(citedWindow(tied, 10), 10, { now })).toMatchObject({ resetAt: iso(now + 3_600_000), message: '9.9% of its 5-hour allowance left, below the 10% floor' });
     // Not low at this floor: the window with the least left, as before.
@@ -242,8 +255,12 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(antigravityAllowance(before, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
     expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: -60 } } }, { now })).toBeNull();
     // A reset that is no readable time leaves it unknown whether the amount holds:
-    // that window is not one, and the windows beside it still are.
-    for (const unreadable of ['soon', '', 'not-a-date', {}, [], true, Number.NaN, Infinity, 1e30, -1e30, '+275760-09-13T00:00:00.001Z']) {
+    // that window is not one, and the windows beside it still are. A date that
+    // is not on the calendar is no time, whatever a lenient parser makes of it.
+    const year = new Date(now).getUTCFullYear() + 1;
+    for (const unreadable of ['soon', '', 'not-a-date', {}, [], true, Number.NaN, Infinity, 1e30, -1e30, '+275760-09-13T00:00:00.001Z',
+      `${year}-02-30T00:00:00Z`, `${year}-13-01T00:00:00Z`, `${year}-04-31T12:00:00Z`, `${year}-01-01T24:00:00Z`, `${year}-01-01T10:61:00Z`,
+      `${year}-01-01`, `${year}-01-01T10:00:00`, `January 1, ${year}`, `${year}/01/01 10:00`]) {
       const odd = agyUsage(0.01, 0.5);
       odd.command.data.groups[0].buckets[0].reset_time = unreadable as never;
       expect(antigravityAllowance(odd, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', remainingPercent: 50, windows: [{ window: '5-hour' }] });
@@ -562,6 +579,17 @@ describe('reading an allowance from the provider CLI', () => {
     const root = path.parse(checkout).root;
     expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root] })).toBeNull();
     expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root], canonical: true })).toBeNull();
+    // A Windows app execution alias cannot be read, so it is no file that was checked:
+    // a caller that needs the file itself does not take it.
+    const apps = path.join(await mkdtemp(path.join(os.tmpdir(), 'sentinel-allowance-apps-')), 'WindowsApps');
+    temporaryDirectories.push(path.dirname(apps));
+    await mkdir(apps);
+    const dangling = await symlink(path.join(apps, 'missing-target.exe'), path.join(apps, 'claude.exe')).then(() => true, () => false);
+    if (dangling) {
+      const alias = { env: { PATH: apps, PATHEXT: '.EXE' }, platform: 'win32', managed: false };
+      expect(await resolveExecutable('claude', alias)).toMatch(/claude\.exe$/);
+      expect(await resolveExecutable('claude', { ...alias, canonical: true })).toBeNull();
+    }
     // The program a resolver names is the one started.
     const found = async () => path.join(bin, file);
     expect(await readAllowance('claude', { run, env: {}, cwd: checkout, resolve: found, now })).toMatchObject({ remainingPercent: 71 });
@@ -736,11 +764,26 @@ describe('provider detection with allowance readings', () => {
     const withGit = vi.fn(async (command: string, args: string[], options: unknown) => (['git', 'gh'].includes(command)
       ? { code: 0, stdout: `${command} ok`, stderr: '' } : run(command, args, options as never)));
     const doctor = await verifyPrerequisites('repo', { run: withGit, env, config: { providers: 'claude' }, accounts, resolve });
-    expect(resolved.map(([name]) => name).sort()).toEqual(['agy', 'claude', 'codex']);
+    // Claude is asked for by both detections and searched once; Codex only by the accounts probe;
+    // Antigravity, which the requirement leaves out and has no accounts, is not searched for at all.
+    expect(resolved.map(([name]) => name).sort()).toEqual(['claude', 'codex']);
     expect(doctor.accounts.claude).toEqual([{ label: 'team', signedIn: true, allowance: expect.objectContaining({ remainingPercent: 71 }) }]);
     expect(doctor.accounts.codex).toEqual([{ label: 'main', signedIn: false, error: 'codex is not installed: no codex program was found on PATH.' }]);
     expect(new Set(run.mock.calls.map(([command]) => command))).toEqual(new Set([program('claude')]));
-    expect(await providerPrograms('repo', { run, env, resolve })).toEqual({ claude: program('claude'), antigravity: program('agy'), codex: null });
+    // The search is not awaited before the other checks start: a slow one holds back only its own provider.
+    const order: string[] = [];
+    const slow = async (name: string) => { await new Promise((done) => setTimeout(done, 80)); order.push(`found ${name}`); return program(name); };
+    const timed = vi.fn(async (command: string, args: string[], options: unknown) => {
+      if (['git', 'gh'].includes(command)) { order.push(command); return { code: 0, stdout: `${command} ok`, stderr: '' }; }
+      return run(command, args, options as never);
+    });
+    await verifyPrerequisites('repo', { run: timed, env, config: { providers: 'claude' }, resolve: slow });
+    expect(order.slice(0, 2).sort()).toEqual(['gh', 'git']);
+    expect(order).toContain('found claude');
+    const counted = vi.fn(async (name: string) => `/bin/${name}`);
+    const once = resolveOnce(counted);
+    expect(await Promise.all([once('claude', {}), once('claude', {}), once('codex', {})])).toEqual(['/bin/claude', '/bin/claude', '/bin/codex']);
+    expect(counted).toHaveBeenCalledTimes(2);
     // A program the caller already resolved is the one used, with no second search.
     run.mockClear();
     resolved.length = 0;

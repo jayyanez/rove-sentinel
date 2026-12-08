@@ -53,8 +53,10 @@ CLI's own interface.
    Claude Code's 5-hour and weekly windows; the two windows of Codex's
    general limit. A window whose reported reset has passed, when it is read
    or when the review chooses, is not counted; one that names no reset
-   counts as it is, and one whose reset is no readable time is not counted.
-   A reading under the floor is cited by the window that is under it. Anything but a well-formed answer from a process that
+   counts as it is, and one whose reset is not a time that can be read for
+   certain (seconds since the epoch, or an ISO 8601 date and time with a
+   zone, of a real calendar date) is not counted. A reading under the floor
+   is cited by the window that is under it, with a percentage under it. Anything but a well-formed answer from a process that
    exited normally is no reading, and so is an amount outside its range.
 2. **Not read.** A week scoped to one Claude model (its display name cannot
    be matched to a configured identifier or alias for certain) and any Codex
@@ -115,7 +117,7 @@ CLI's own interface.
   sign-in and allowance) is one program, resolved once on `PATH` alone:
   never a file in the working directory or a link into it, the file itself
   with every link followed, and none when `PATH` has none; a relative entry
-  of `PATH` is not searched. The read runs
+  of `PATH` is not searched and a Windows app execution alias is not taken. The read runs
   with the directory and environment of the sign-in probe. A reviewer
   process is outside this guarantee: it is started by name, as before, in a
   folder Sentinel creates.
@@ -141,8 +143,10 @@ and are left out of the pull request comment, as account labels are.
 
 1. Parsing: each provider's answer, the least-left window, a model group
    only for a model it lists by the same words, no model-scoped Claude week,
-   resets in the past, amounts outside their range, a reading just under the
-   floor, and every malformed answer as no reading.
+   a reading at and just under the floor, an answer of another shape as no
+   reading, and a malformed window (a reset in the past or unreadable, an
+   amount outside its range) as no window, the windows beside it still
+   counting.
 2. Reading: the exact request of each CLI, started from `PATH` and never
    from the working directory, in the sign-in probe's directory;
    Antigravity's answer reused from the sign-in probe within the read's

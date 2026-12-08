@@ -117,8 +117,10 @@ export async function resolveExecutable(name, {
         return candidate;
       }
       // A Windows app execution alias (winget in WindowsApps) cannot be
-      // stat'ed, but it is listed in its directory and starts normally.
-      if (!info && platform === 'win32' && /[\\/]windowsapps$/i.test(real)) {
+      // stat'ed, but it is listed in its directory and starts normally. Its
+      // target cannot be read, so a caller that needs the file itself
+      // (`canonical`) does not take it.
+      if (!info && !canonical && platform === 'win32' && /[\\/]windowsapps$/i.test(real)) {
         const listed = await readdir(real).catch(() => []);
         if (listed.some((entry) => entry.toLowerCase() === path.basename(candidate).toLowerCase())) return candidate;
       }
