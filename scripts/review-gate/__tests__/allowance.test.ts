@@ -128,6 +128,35 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(antigravityAllowance(malformed, { models: ['gemini-4-neon'], now })).toBeNull();
   });
 
+  it('matches a model by its whole listed name, never by a longer or shorter one', () => {
+    // "gemini-4" is not "Gemini 4 Neon", and "gemini-4-neon-preview" is not either.
+    expect(antigravityAllowance(agyUsage(), { models: ['gemini-4'], now })).toBeNull();
+    expect(antigravityAllowance(agyUsage(), { models: ['gemini-4-neon-preview'], now })).toBeNull();
+    expect(antigravityAllowance(agyUsage(), { models: ['neon'], now })).toBeNull();
+    expect(antigravityAllowance(agyUsage(), { models: ['gemini-4-carbon'], now })).toMatchObject({ remainingPercent: 16 });
+    // A group that lists no model names says nothing about any model.
+    const unlisted = agyUsage();
+    unlisted.command.data.groups[0].description = '';
+    expect(antigravityAllowance(unlisted, { models: ['gemini-4-neon'], now })).toBeNull();
+  });
+
+  it('takes no amount outside its range for a reading, and never rounds one up', () => {
+    // A fraction is from 0 to 1; a use is 0 or more, and past 100 the window is spent.
+    for (const fraction of [-0.2, 1.7, Number.NaN, Infinity]) {
+      expect(antigravityAllowance(agyUsage(fraction, fraction), { models: ['gemini-4-neon'], now })).toBeNull();
+    }
+    expect(antigravityAllowance(agyUsage(-1, 0.4), { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', remainingPercent: 40 });
+    expect(claudeAllowance(claudeUsage(-5), { models: [], now })).toBeNull();
+    expect(claudeAllowance(claudeUsage(130), { models: [], now })).toMatchObject({ remainingPercent: 0 });
+    expect(codexAllowance(codexUsage(-1), { now })).toMatchObject({ window: '5-hour', windows: [expect.objectContaining({ window: '5-hour' })] });
+    expect(codexAllowance({ rateLimits: { primary: { usedPercent: -3, windowDurationMins: 300 } } }, { now })).toBeNull();
+    // 9.96% left is under a floor of 10, and stays under it when shown.
+    const justUnder = claudeAllowance(claudeUsage(90.04), { models: [], now });
+    expect(justUnder).toMatchObject({ remainingPercent: 9.9 });
+    expect(isLowAllowance(justUnder, 10)).toBe(true);
+    expect(claudeAllowance(claudeUsage(71), { models: [], now })).toMatchObject({ remainingPercent: 29 });
+  });
+
   it('reads Claude Code windows, and a model-scoped week only for that model', () => {
     expect(claudeAllowance(claudeUsage(), { models: ['claude-sonnet-5-5'], now })).toEqual({
       window: 'weekly', remainingPercent: 71, resetAt: iso(now + 5 * DAY),
@@ -222,6 +251,9 @@ describe('the allowance floor', () => {
     // An author that is no provider: any provider that is not low will do.
     ['auto', ['claude', 'antigravity'], ['antigravity'], 'human', ['antigravity']],
     ['auto', ['claude', 'antigravity'], ['claude', 'antigravity'], 'human', []],
+    // An author label that is no review provider: a low Claude is passed over as one that is not available would be.
+    ['auto', ['claude', 'codex'], ['claude'], 'grok', ['claude']],
+    ['auto', ['claude'], ['claude'], 'grok', []],
     ['auto', ['codex'], ['codex'], 'claude', []],
     ['auto', ['claude', 'codex'], [], 'claude', []],
     // `both` keeps two providers.
@@ -244,24 +276,41 @@ describe('the allowance floor', () => {
       reason: 'low-allowance', since: iso(now), resetAt: iso(now + DAY), retryAfter: iso(now + DAY),
       message: '4% of its weekly allowance left, below the 10% floor',
     });
-    // No reset was read: it is read again soon, as a hold without one is.
-    expect(lowAllowanceRecord({ ...value, resetAt: null }, 10, { now }).retryAfter).toBe(iso(now + LIMITS.providerHoldReprobeMs));
-    expect(formatProviderFallback({ dropped: ['antigravity'], reason: 'low-allowance', retryAfter: iso(now + DAY), restarted: false }))
-      .toBe(`Provider fallback: antigravity left out with its allowance below the floor (retry after ${iso(now + DAY)}); the review was planned without it.`);
+    // Nothing is held, so no retry time is invented: without a reset there is none.
+    expect(lowAllowanceRecord({ ...value, resetAt: null }, 10, { now })).toMatchObject({ resetAt: null, retryAfter: null });
+    expect(formatProviderFallback({ dropped: ['antigravity'], reason: 'low-allowance', resetAt: iso(now + DAY), retryAfter: iso(now + DAY), restarted: false }))
+      .toBe(`Provider fallback: antigravity left out with its allowance below the floor (resets ${iso(now + DAY)}); the review was planned without it.`);
+    expect(formatProviderFallback({ dropped: ['antigravity'], reason: 'low-allowance', resetAt: null, retryAfter: null, restarted: false }))
+      .toBe('Provider fallback: antigravity left out with its allowance below the floor; the review was planned without it.');
+    // Several left out at the start: each with its own reason and time.
     expect(formatProviderFallback({
-      dropped: ['antigravity', 'codex'], reason: 'low-allowance', reasons: { antigravity: 'low-allowance', codex: 'usage-limit' },
-      retryAfter: iso(now + DAY), restarted: false,
-    })).toContain('antigravity left out with its allowance below the floor, codex left out after its usage limit');
+      dropped: ['antigravity', 'codex'], reason: 'low-allowance', resetAt: iso(now + DAY), retryAfter: iso(now + DAY), restarted: false,
+      byProvider: {
+        antigravity: { reason: 'low-allowance', resetAt: iso(now + DAY), retryAfter: iso(now + DAY) },
+        codex: { reason: 'usage-limit', resetAt: null, retryAfter: iso(now + 2 * DAY) },
+      },
+    })).toBe(`Provider fallback: antigravity left out with its allowance below the floor (resets ${iso(now + DAY)}), codex left out after its usage limit (retry after ${iso(now + 2 * DAY)}); the review was planned without it.`);
+    // A restart names the provider it restarted without, and those left out from its start.
+    expect(formatProviderFallback({
+      dropped: ['codex'], reason: 'usage-limit', retryAfter: iso(now + DAY), restarted: true,
+      alsoLeftOut: { antigravity: { reason: 'low-allowance', resetAt: null, retryAfter: null } },
+    })).toBe(`Provider fallback: codex left out after its usage limit (retry after ${iso(now + DAY)}); the review restarted from scratch without it. Left out from the start as well: antigravity left out with its allowance below the floor.`);
     // The wording of the earlier reasons is unchanged.
-    expect(formatProviderFallback({ dropped: ['codex'], reason: 'usage-limit', retryAfter: 'x', restarted: true })).toContain('codex left out after its usage limit');
-    expect(formatProviderFallback({ dropped: ['codex'], reason: 'provider-failure', retryAfter: 'x', restarted: true })).toContain('codex left out after it failed and its retry failed');
+    expect(formatProviderFallback({ dropped: ['codex'], reason: 'usage-limit', retryAfter: 'x', restarted: true }))
+      .toBe('Provider fallback: codex left out after its usage limit (retry after x); the review restarted from scratch without it.');
+    expect(formatProviderFallback({ dropped: ['claude', 'codex'], reason: 'provider-failure', retryAfter: 'x', restarted: false }))
+      .toBe('Provider fallback: claude and codex left out after it failed and its retry failed (retry after x); the review was planned without it.');
+    expect(formatProviderFallback({ dropped: ['codex'], reason: 'usage-limit', retryAfter: null, resetAt: null, restarted: true })).toContain('(retry after unknown)');
     expect(formatAllowance({
       floorPercent: 10,
       providers: {
-        claude: { account: 'team', remainingPercent: 71, window: 'weekly', resetAt: null },
-        antigravity: { remainingPercent: 4, window: 'weekly', resetAt: null, leftOut: true },
+        claude: {
+          account: 'team', remainingPercent: 71, window: 'weekly', resetAt: null,
+          passedOver: [{ account: 'spare', remainingPercent: 3, window: '5-hour', resetAt: iso(now + DAY) }],
+        },
+        antigravity: { remainingPercent: 4, window: 'weekly', resetAt: iso(now + DAY), leftOut: true },
       },
-    })).toBe('Allowance left (floor 10%): claude account "team" 71% (weekly); antigravity 4% (weekly), left out.');
+    })).toBe(`Allowance left (floor 10%): claude account "team" 71% (weekly), account "spare" 3% (5-hour, resets ${iso(now + DAY)}) passed over; antigravity 4% (weekly, resets ${iso(now + DAY)}), left out.`);
     expect(formatAllowance(undefined)).toBe('');
     expect(formatAllowance({ floorPercent: 10, providers: {} })).toBe('');
   });
@@ -314,6 +363,8 @@ describe('reading an allowance from the provider CLI', () => {
 
   it.each([
     ['a non-zero exit', async () => ({ code: 1, stdout: claudeOutput(claudeUsage()), stderr: 'not signed in' })],
+    ['a non-zero exit after a Codex answer', async () => ({ code: 1, stdout: codexOutput(codexUsage()), stderr: 'crashed' })],
+    ['a non-zero exit after an Antigravity answer', async () => ({ code: 2, stdout: JSON.stringify(agyUsage()), stderr: '' })],
     ['an answer of another shape', async () => ok('{"type":"result","is_error":true}\n')],
     ['an error answer', async () => ok(`${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'rove-sentinel-usage', error: 'unknown request' } })}\n`)],
     ['no output', async () => ok('')],
@@ -530,7 +581,8 @@ describe('a review whose lead provider is low on allowance', () => {
     expect(report.allowance.providers.antigravity).toMatchObject({ leftOut: true });
     const text = formatGateResult(result);
     expect(text).toContain('Provider fallback: antigravity left out with its allowance below the floor');
-    expect(text).toContain('Allowance left (floor 10%): claude 71% (weekly); codex 96% (weekly); antigravity 4% (weekly), left out.');
+    expect(text).toMatch(/Provider fallback: antigravity left out with its allowance below the floor \(resets [^)]+\); the review was planned without it\./);
+    expect(text).toMatch(/Allowance left \(floor 10%\): claude 71% \(weekly, resets [^)]+\); codex 96% \(weekly, resets [^)]+\); antigravity 4% \(weekly, resets [^)]+\), left out\./);
     // The pull request comment names the provider and the reason, never how much is left.
     const comment = renderGateComment(result);
     expect(comment).toContain('antigravity left out with its allowance below the floor');
@@ -572,7 +624,60 @@ describe('a review whose lead provider is low on allowance', () => {
     expect(result.providerFallback).toMatchObject({ dropped: ['codex'], reason: 'usage-limit', restarted: true });
     expect(providers).toContain('antigravity');
     expect(progress.some((line) => line.startsWith('antigravity left out of this review'))).toBe(true);
+    // The restart is announced with the providers it then reviews with.
+    expect(progress.some((line) => /codex usage limit reached \(retry after .+\); restarting this review with claude and antigravity only\./.test(line))).toBe(true);
     expect(progress.some((line) => line.startsWith('antigravity is below the 10% allowance floor, and no other provider can take its place'))).toBe(true);
+    expect(result.providerFallback).not.toHaveProperty('alsoLeftOut');
+  });
+
+  it('restarts with the providers left out for their allowance when the only one kept reaches its limit', async () => {
+    // Claude and Antigravity are low, so Codex reviews alone; then Codex runs out.
+    const { run, providers, progress } = await review({
+      allowance: { providers: { antigravity: left(4), claude: left(2), codex: left(96) } },
+      shardReviewer: async ({ provider, roleIndex }: { provider: string; roleIndex: number }) => {
+        if (provider === 'codex') throw new ProviderUsageLimitError('codex', { resetAt: Date.now() + DAY, message: "You've hit your usage limit." });
+        return { provider, roleIndex, summary: 'Reviewed.', candidates: [] };
+      },
+    });
+    const result = await run();
+    expect(result.status).toBe('pass');
+    expect(result.providerSelection).toEqual(['claude', 'antigravity']);
+    expect(result.providerFallback).toMatchObject({ dropped: ['codex'], reason: 'usage-limit', restarted: true });
+    expect(providers.filter((provider) => provider !== 'codex').length).toBeGreaterThan(0);
+    expect(progress.some((line) => /^claude left out of this review: 2% of its weekly allowance left .+ reviewing with codex\.$/.test(line))).toBe(true);
+    expect(progress.some((line) => line.endsWith('restarting this review with claude and antigravity only.'))).toBe(true);
+    expect(progress).toContain('claude and antigravity are below the 10% allowance floor, and no other provider can take their place in this review; it goes on with them.');
+  });
+
+  it('keeps a low provider left out across a restart that another provider can still carry, and says so', async () => {
+    // A person's change: Claude alone is still a provider of another family.
+    const { run, providers, progress } = await review({
+      author: 'human',
+      allowance: { providers: { antigravity: left(4), claude: left(71), codex: left(96) } },
+      shardReviewer: async ({ provider, roleIndex }: { provider: string; roleIndex: number }) => {
+        if (provider === 'codex') {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          throw new ProviderUsageLimitError('codex', { resetAt: Date.now() + DAY, message: "You've hit your usage limit." });
+        }
+        return { provider, roleIndex, summary: 'Reviewed.', candidates: [] };
+      },
+    });
+    const result = await run();
+    expect(result.status).toBe('pass');
+    expect(result.providerSelection).toEqual(['claude']);
+    expect(providers).not.toContain('antigravity');
+    expect(result.providerFallback).toMatchObject({
+      dropped: ['codex'], reason: 'usage-limit', restarted: true,
+      alsoLeftOut: { antigravity: { reason: 'low-allowance', resetAt: expect.any(String), retryAfter: expect.any(String) } },
+    });
+    expect(result.allowance.providers.antigravity).toMatchObject({ leftOut: true });
+    expect(progress.some((line) => line.endsWith('restarting this review with claude only.'))).toBe(true);
+    expect(formatGateResult(result)).toMatch(/the review restarted from scratch without it\. Left out from the start as well: antigravity left out with its allowance below the floor \(resets [^)]+\)\./);
+    // The comment escapes punctuation; it names both providers and no amount.
+    const comment = renderGateComment(result);
+    expect(comment).toContain('codex left out after its usage limit');
+    expect(comment).toContain('antigravity left out with its allowance below the floor');
+    expect(comment).not.toMatch(/4%|71%/);
   });
 
   it('follows the project floor: 0 turns the choice off, a higher one leaves out sooner', async () => {
@@ -614,9 +719,13 @@ describe('a review whose lead provider is low on allowance', () => {
     const result = await run();
     expect(result.providerSelection).toEqual(['claude']);
     expect(result.providerFallback).toMatchObject({
-      dropped: ['antigravity', 'codex'], restarted: false, reasons: { antigravity: 'low-allowance', codex: 'usage-limit' },
+      dropped: ['antigravity', 'codex'], restarted: false,
+      byProvider: {
+        antigravity: { reason: 'low-allowance', resetAt: expect.any(String), retryAfter: expect.any(String) },
+        codex: { reason: 'usage-limit', retryAfter: expect.any(String) },
+      },
     });
-    expect(formatGateResult(result)).toContain('antigravity left out with its allowance below the floor, codex left out after its usage limit');
+    expect(formatGateResult(result)).toMatch(/antigravity left out with its allowance below the floor \(resets [^)]+\), codex left out after its usage limit \(retry after [^)]+\); the review was planned without it\./);
   });
 
   it('reads nothing for a plan: a dry run starts no provider process and leaves nobody out', async () => {
@@ -631,14 +740,33 @@ describe('a review whose lead provider is low on allowance', () => {
 describe('status and doctor', () => {
   it('reads the allowance of each provider without accounts, null when its CLI gives none', async () => {
     const run = vi.fn(async (command: string, args: string[]) => {
+      if (command === 'claude' && args[0] === 'auth') return { code: 0, stdout: '{"loggedIn":true,"authMethod":"claude.ai"}', stderr: '' };
       if (command === 'claude') return { code: 0, stdout: claudeOutput(claudeUsage(40)), stderr: '' };
       if (command === 'codex') throw Object.assign(new Error('Could not start codex'), { code: 'SPAWN_ERROR' });
       return { code: 0, stdout: JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } }, args }), stderr: '' };
     });
-    const readings = await providerAllowances(['claude', 'antigravity', 'codex'], { run, env: { ANTHROPIC_API_KEY: 'key' }, config: { models: { claude: { model: 'claude-sonnet-5-5' } } } });
+    const readings = await providerAllowances(['claude', 'antigravity', 'codex'], { repoRoot: 'repo', run, env: { ANTHROPIC_API_KEY: 'key' }, config: { models: { claude: { model: 'claude-sonnet-5-5' } } } });
     expect(readings).toEqual({ claude: expect.objectContaining({ window: 'weekly', remainingPercent: 60 }), antigravity: null, codex: null });
     expect(run.mock.calls.every(([, , options]) => (options as { env: Record<string, string> }).env.ANTHROPIC_API_KEY === undefined)).toBe(true);
     expect(await providerAllowances([], { run })).toEqual({});
+  });
+
+  it('shows no reading for a login a review would not accept', async () => {
+    // Signed in with an API key: the usage answer is well formed, and the gate refuses that login.
+    const apiKey = vi.fn(async () => ({ code: 0, stdout: JSON.stringify({ ...agyUsage(), authMethod: 'api_key' }), stderr: '' }));
+    expect(await providerAllowances(['antigravity'], { repoRoot: 'repo', run: apiKey })).toEqual({ antigravity: null });
+    const signedOut = vi.fn(async (command: string, args: string[]) => (args[0] === 'auth'
+      ? { code: 0, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }
+      : args[0] === 'login' ? { code: 0, stdout: 'Not logged in', stderr: '' }
+        : { code: 0, stdout: command === 'claude' ? claudeOutput(claudeUsage()) : codexOutput(codexUsage()), stderr: '' }));
+    expect(await providerAllowances(['claude', 'codex'], { repoRoot: 'repo', run: signedOut })).toEqual({ claude: null, codex: null });
+    // Neither was asked for its usage.
+    expect(signedOut.mock.calls.map(([, args]) => (args as string[])[0])).toEqual(['auth', 'login']);
+    const signedIn = vi.fn(async () => ({ code: 0, stdout: JSON.stringify(agyUsage()), stderr: '' }));
+    expect(await providerAllowances(['antigravity'], { repoRoot: 'repo', run: signedIn })).toEqual({ antigravity: expect.objectContaining({ remainingPercent: 16 }) });
+    expect(signedIn).toHaveBeenCalledTimes(1);
+    const tree = async () => { throw Object.assign(new Error('tree may remain'), { code: 'PROCESS_TREE_CLEANUP_FAILED' }); };
+    await expect(providerAllowances(['claude'], { repoRoot: 'repo', run: tree })).rejects.toMatchObject({ code: 'PROCESS_TREE_CLEANUP_FAILED' });
   });
 
   it('starts no provider process for a status that did not ask for allowances', async () => {

@@ -25,27 +25,39 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   providers remain, when the providers that are not low still give the review one other than the
   author's own family. A Claude-authored change whose Antigravity allowance is low is reviewed
   with Codex without a round being spent on Antigravity. A low provider still reviews rather
-  than leave the author's family to review its own change alone, and it is brought back when the
-  provider that replaced it fails. An explicit provider or subset never changes provider.
+  than leave the author's family to review its own change alone. When a provider that replaced
+  it fails, the restart applies the same rule to the providers that remain, so a provider left
+  out for its allowance reviews again if the review would otherwise have none of another family
+  than the author's, or none at all. For the review's plan a provider left out is one that is
+  not available: the plan's own order of preference applies to the rest, for an author label
+  that is no review provider as well. An explicit provider or subset never changes provider.
 - **A low review account is passed over.** Accounts are ranked by what their CLI says is left
   (most first, then least recently used); one below the floor ranks after every account that is
-  not, the author's own included, and before one held for a failure. When every account of a
-  provider is low, the provider is low.
+  not, the author's own included, and before one held for a failure. So the author's own account
+  is now used before another account that is below the floor. When every account of a provider
+  is low, the provider is low. With a floor of 0 the order is the rotation alone, as before.
 - **Never a refusal, never a hold.** A reading only reorders accounts or leaves a provider out;
   it never refuses or fails a review, and when every provider is low the review goes on with
   them. Nothing is written to the provider or account holds: the next review asks again.
   `gate --force` reads the allowance as it is now. A provider above the floor can still run out
-  during a round, and the usage-limit fallback then restarts the review as before.
+  during a round, and the usage-limit fallback then applies as before: a restart with the
+  provider's next account, or under `auto` without the provider. An amount outside its range (a
+  negative use, a fraction outside 0 to 1) is no reading, and a reading is never rounded up to
+  the floor.
 - **Evidence.** Progress names what was passed over and what it had left. Reports,
   attestations and text results carry `allowance` (the floor, and per provider what was left,
-  in which window, its reset, the account's label and `leftOut`). A provider left out at the
-  start is a `providerFallback` with the new `reason: "low-allowance"` and `restarted: false`;
-  when providers were left out for different reasons, `reasons` names each. The GitHub comment
-  says a provider was left out for its allowance, never an amount or an account.
+  in which window, its reset, the account's label, `leftOut`, and the accounts `passedOver` for
+  being low with what each had left). A provider left out at the start is a `providerFallback`
+  with the new `reason: "low-allowance"` and `restarted: false`; it holds nothing, so it has the
+  reset its CLI reported, when it named one, and no retry time. When several providers were left
+  out at the start, `byProvider` gives each one's reason and time; a restarted review names
+  those it left out at its own start under `alsoLeftOut`. The GitHub comment says a provider
+  was left out for its allowance, never an amount or an account.
 - **`status` and `doctor`.** `status` shows the floor and each provider's reading under
-  `allowance`, and each account's in `accounts`; `doctor` shows `allowanceFloorPercent`, each
-  selected provider's reading in `providers.availability`, and each account's in `accounts`.
-  Both take a few seconds longer for it.
+  `allowance` (the providers that have no review accounts), and each signed-in account's in
+  `accounts`; `doctor` shows `allowanceFloorPercent`, each selected provider's reading in
+  `providers.availability`, and every signed-in account's in `accounts`. A login a review would
+  not accept (signed out, an API key) has no reading. Both take a few seconds longer for it.
 - **Process runner.** `runProcess` can keep a process's standard input open until its output is
   accepted (`endInputWhen`), for a server that stops at the end of its input before it answers;
   the time limit and the process-tree cleanup are unchanged.

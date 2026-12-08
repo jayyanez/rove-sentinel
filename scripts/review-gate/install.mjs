@@ -5,16 +5,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CHARTER_VERSION, GATE_VERSION, LIMITS, TASK_PREFIX } from './constants.mjs';
-import { detectSubscriptions, probeAccountSignIns, settleEvery } from './subscriptions.mjs';
+import { detectSubscriptions, probeAccountSignIns, settleEvery, signedInAllowance } from './subscriptions.mjs';
 import { ACCOUNTS_FILE_VARIABLE, loadAccounts, readAccountState } from './accounts.mjs';
 import { readProviderHolds } from './usageLimits.mjs';
-import { allowanceFloor, allowanceModels, readAllowance } from './allowance.mjs';
+import { allowanceFloor, allowanceModels } from './allowance.mjs';
 import { PROVIDERS, modelSettings, validateModelClients } from './modelSettings.mjs';
 import { readReviewPolicy, reviewPolicySnapshot } from './context.mjs';
 import { detachedWatcherEnvironment, startDaemonDetached } from './daemon.mjs';
 import { createGateContext } from './gate.mjs';
 import { recoverStaleReviewResources, runGit } from './git.mjs';
-import { processTreeCleanupFailureCode, runProcess, strictSubscriptionEnvironment } from './process.mjs';
+import { processTreeCleanupFailureCode, runProcess } from './process.mjs';
 import { hookCallsSentinel, uninstallGeneratedHook } from './init.mjs';
 import { engineRoot } from './engine-store.mjs';
 import {
@@ -397,29 +397,23 @@ export async function verifyPrerequisites(
   // cleanup failure never leaves a sibling probe running unseen.
   const [subscriptions, git, gh, accountSignIns] = await settleEvery([
     // With what each selected provider's CLI says is left of its allowance
-    // (1.24.0): doctor shows what the next review would read.
+    // (1.24.0): doctor shows what the next review would read. The accounts
+    // are read once, by the probe of every account below.
     detectSubscriptions(repoRoot, {
-      mode: config.providers ?? 'auto', run, env, ...(accounts ? { accounts } : {}), allowance: { models: allowanceModels(config) },
+      mode: config.providers ?? 'auto', run, env, ...(accounts ? { accounts } : {}), allowance: { models: allowanceModels(config), accounts: false },
     }),
     probe('Git version check', 'git', ['--version']),
     probe('GitHub CLI authentication check', 'gh', ['auth', 'status']),
     // Every configured account, by label, the providers the requirement
     // leaves out included: the file is the user's, not the policy's.
-    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env }) : null,
+    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env, allowance: { models: allowanceModels(config) } }) : null,
   ]);
   validateModelClients(config, subscriptions);
-  // The allowance of an account the detection read, by label.
-  const accountAllowance = (provider, label) => subscriptions.accounts?.[provider]?.find((account) => account.label === label)?.allowance;
   return {
     ...Object.fromEntries(subscriptions.selected.map((provider) => [provider, subscriptions.availability[provider].version])),
     git, gh, providers: subscriptions, models: modelSettings(config),
     allowanceFloorPercent: allowanceFloor(config),
-    ...(accountSignIns ? {
-      accounts: Object.fromEntries(Object.entries(accountSignIns).map(([provider, list]) => [provider, list.map((account) => {
-        const left = account.signedIn ? accountAllowance(provider, account.label) : undefined;
-        return left === undefined ? account : { ...account, allowance: left };
-      })])),
-    } : {}),
+    ...(accountSignIns ? { accounts: accountSignIns } : {}),
   };
 }
 
@@ -1134,12 +1128,12 @@ export async function accountsStatus(context, { accountsFile, run = runProcess, 
 /**
  * What each provider without review accounts has left of its allowance, as
  * its own CLI reports it under the inherited login: a reading, or null. A
- * provider that is not installed, not signed in or gives no answer is null.
+ * provider that is not installed, whose login a review would not accept
+ * (signed out, an API key), or that gives no answer is null.
  */
-export async function providerAllowances(providers, { config = {}, run = runProcess, env = process.env } = {}) {
+export async function providerAllowances(providers, { repoRoot, config = {}, run = runProcess, env = process.env } = {}) {
   const models = allowanceModels(config);
-  const safeEnv = strictSubscriptionEnvironment(env);
-  const readings = await settleEvery(providers.map((provider) => readAllowance(provider, { run, env: safeEnv, models: models[provider] })));
+  const readings = await settleEvery(providers.map((provider) => signedInAllowance(provider, { run, repoRoot, env, models: models[provider] })));
   return Object.fromEntries(providers.map((provider, index) => [provider, readings[index]]));
 }
 
@@ -1289,7 +1283,7 @@ export async function gateStatus(
         allowance: {
           floorPercent: allowanceFloor(installedPolicy?.config ?? {}),
           providers: await providerAllowances(PROVIDERS.filter((provider) => !accounts?.[provider]?.length), {
-            config: installedPolicy?.config ?? {}, run, env: detachedWatcherEnvironment({ ...process.env }),
+            repoRoot: context.repoRoot, config: installedPolicy?.config ?? {}, run, env: detachedWatcherEnvironment({ ...process.env }),
           }),
         },
       } : {}),

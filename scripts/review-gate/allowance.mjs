@@ -28,8 +28,14 @@ import { antigravityEnvironment, processTreeCleanupFailureCode, runProcess } fro
 export const LOW_ALLOWANCE = 'low-allowance';
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const percent = (value) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null);
-const tenth = (value) => Math.round(value * 10) / 10;
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+// What is left from a share already used, in percent: a window used past its
+// whole is spent (0); a negative use is not a reading.
+const leftOfUsed = (used) => (finite(used) && used >= 0 ? Math.max(0, 100 - used) : null);
+// What is left from a fraction: only a fraction from 0 to 1 is a reading.
+const leftOfFraction = (fraction) => (finite(fraction) && fraction >= 0 && fraction <= 1 ? fraction * 100 : null);
+// Shown to a tenth, rounded down: a reading never rounds up to a floor it is under.
+const tenth = (value) => Math.floor(value * 10 + 1e-9) / 10;
 // A model identifier and a display name compared without case or punctuation.
 const token = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, '') : '');
 // A name the provider's answer supplied, as one short printable word group.
@@ -61,8 +67,20 @@ function reading(windows) {
 const ANTIGRAVITY_WINDOWS = Object.freeze({ '5h': '5-hour', weekly: 'weekly' });
 
 /**
- * From `agy usage --json`: the windows of every group that names one of the
- * review's models. A model no group names gives no reading.
+ * The model names a group's description lists ("Models within this group:
+ * A, B"), each compared whole: a model is never matched by a longer or a
+ * shorter name that contains it.
+ */
+function groupModels(group) {
+  const description = typeof group.description === 'string' ? group.description : '';
+  const list = description.includes(':') ? description.slice(description.indexOf(':') + 1) : description;
+  return new Set(list.split(',').map(token).filter(Boolean));
+}
+
+/**
+ * From `agy usage --json`: the windows of every group whose description
+ * lists one of the review's models by name. A model no group lists gives no
+ * reading.
  */
 export function antigravityAllowance(status, { models = [], now = Date.now() } = {}) {
   const groups = status?.command?.data?.groups;
@@ -71,14 +89,13 @@ export function antigravityAllowance(status, { models = [], now = Date.now() } =
   const windows = [];
   for (const group of groups) {
     if (!isObject(group) || !Array.isArray(group.buckets)) continue;
-    const named = token(`${typeof group.name === 'string' ? group.name : ''} ${typeof group.description === 'string' ? group.description : ''}`);
-    if (!wanted.some((model) => named.includes(model))) continue;
+    const listed = groupModels(group);
+    if (!wanted.some((model) => listed.has(model))) continue;
     for (const bucket of group.buckets) {
       if (!isObject(bucket)) continue;
-      const fraction = percent(typeof bucket.remaining_fraction === 'number' ? bucket.remaining_fraction * 100 : null);
       windows.push({
         window: Object.hasOwn(ANTIGRAVITY_WINDOWS, bucket.window) ? ANTIGRAVITY_WINDOWS[bucket.window] : clean(bucket.window ?? bucket.id) || 'quota',
-        remainingPercent: fraction,
+        remainingPercent: leftOfFraction(bucket.remaining_fraction),
         resetAt: resetTime(bucket.reset_time, now),
       });
     }
@@ -97,8 +114,7 @@ export function claudeAllowance(response, { models = [], now = Date.now() } = {}
   const windows = [];
   const add = (window, entry, used = entry?.utilization) => {
     if (!isObject(entry)) return;
-    const left = percent(typeof used === 'number' ? 100 - used : null);
-    windows.push({ window, remainingPercent: left, resetAt: resetTime(entry.resets_at, now) });
+    windows.push({ window, remainingPercent: leftOfUsed(used), resetAt: resetTime(entry.resets_at, now) });
   };
   add('5-hour', limits.five_hour);
   add('weekly', limits.seven_day);
@@ -127,7 +143,7 @@ export function codexAllowance(result, { now = Date.now() } = {}) {
     if (!isObject(entry)) continue;
     windows.push({
       window: codexWindow(entry.windowDurationMins),
-      remainingPercent: percent(typeof entry.usedPercent === 'number' ? 100 - entry.usedPercent : null),
+      remainingPercent: leftOfUsed(entry.usedPercent),
       resetAt: resetTime(entry.resetsAt, now),
     });
   }
@@ -158,10 +174,13 @@ export function describeAllowance(value) {
  * The providers a review leaves out because their allowance is low. All of
  * them, or none: they are left out only when the providers that are not low
  * still give the review a provider other than the author's own family (any
- * provider, for an author that is none of them), under `auto`; under `both`
- * two providers must remain as well. So a low provider is used rather than
- * leave the author's own family to review alone, or no provider at all, and
- * an explicit provider or subset is never left out.
+ * provider, for an author that is none of them: a person, or an author label
+ * that is no review provider), under `auto`; under `both` two providers must
+ * remain as well. So a low provider is used rather than leave the author's
+ * own family to review alone, or no provider at all, and an explicit
+ * provider or subset is never left out. A provider left out is, for the
+ * review's plan, a provider that is not available: the plan's own order of
+ * preference then applies to those that remain.
  */
 export function leaveOutLowAllowance(mode, selected = [], low = [], { author = null } = {}) {
   const out = selected.filter((provider) => low.includes(provider));
@@ -174,14 +193,15 @@ export function leaveOutLowAllowance(mode, selected = [], low = [], { author = n
 /**
  * The record of a provider left out for its allowance, in the shape of a
  * provider hold so the review's evidence names it the same way. It is never
- * written to disk: the next review reads the allowance again.
+ * written to disk and holds nothing: the next review reads the allowance
+ * again, so its `retryAfter` is only the reset the CLI reported, or null.
  */
 export function lowAllowanceRecord(value, floorPercent, { now = Date.now() } = {}) {
   return {
     reason: LOW_ALLOWANCE,
     since: new Date(now).toISOString(),
     resetAt: value.resetAt,
-    retryAfter: value.resetAt ?? new Date(now + LIMITS.providerHoldReprobeMs).toISOString(),
+    retryAfter: value.resetAt,
     message: `${describeAllowance({ ...value, resetAt: null })}, below the ${floorPercent}% floor`,
   };
 }
@@ -206,10 +226,12 @@ export function subscriptionAllowance(subscriptions) {
 export function formatAllowance(evidence) {
   const entries = Object.entries(isObject(evidence?.providers) ? evidence.providers : {});
   if (!entries.length) return '';
+  const amount = (entry) => `${entry.remainingPercent}% (${entry.window}${entry.resetAt ? `, resets ${entry.resetAt}` : ''})`;
   const parts = entries.map(([provider, entry]) => {
     const who = entry.account ? `${provider} account "${entry.account}"` : provider;
-    const left = typeof entry.remainingPercent === 'number' ? `${entry.remainingPercent}% (${entry.window})` : 'not read';
-    return `${who} ${left}${entry.leftOut ? ', left out' : ''}`;
+    const passedOver = (Array.isArray(entry.passedOver) ? entry.passedOver : [])
+      .map((account) => `, account "${account.account}" ${amount(account)} passed over`).join('');
+    return `${who} ${amount(entry)}${entry.leftOut ? ', left out' : ''}${passedOver}`;
   });
   return `Allowance left (floor ${evidence.floorPercent}%): ${parts.join('; ')}.`;
 }
@@ -300,7 +322,7 @@ export async function readAllowance(provider, {
         // The server stops at the end of its input: it is kept open until it answers.
         endInputWhen: (stdout) => codexRateLimitsAnswer(stdout) !== undefined,
       });
-      return codexAllowance(codexRateLimitsAnswer(result.stdout), { now });
+      return result.code === 0 ? codexAllowance(codexRateLimitsAnswer(result.stdout), { now }) : null;
     }
   } catch (error) {
     if (processTreeCleanupFailureCode(error)) throw error;

@@ -295,7 +295,18 @@ A reading below the floor, `allowanceFloorPercent` in `.rove-sentinel.json`
   Antigravity allowance is low is reviewed with Codex from the start. If
   Codex is not available either, Antigravity still reviews: Sentinel does not
   leave Claude to review its own change alone to save an allowance, and the
-  fallback takes over if Antigravity then runs out.
+  fallback takes over if Antigravity then runs out. Under `both` the low
+  provider stays whenever leaving it out would leave fewer than two.
+- **A restart applies the same rule again.** When a provider fails a round
+  and the review restarts without it, the providers that remain are those the
+  round reviewed with and those it left out for their allowance. So a low
+  provider reviews after all when the review would otherwise have no
+  provider of another family than the author's, or none; it stays out while
+  another one can carry the review.
+- **For the plan, a provider left out is not available.** The routing above
+  then applies to the rest: a change whose author is a person, or a label
+  that is no review provider, is reviewed by the providers that are not low,
+  in the plan's usual order of preference.
 - **An explicit provider or subset never changes provider**, and a review is
   never refused or failed for an allowance. When every provider is low the
   review goes on with them.
@@ -303,19 +314,34 @@ A reading below the floor, `allowanceFloorPercent` in `.rove-sentinel.json`
   raised or has reset is used at once. `gate --force` does not skip the
   preflight: it reads the allowance as it is now.
 - **It does not predict a review's cost.** A provider above the floor can
-  still run out during a round; the fallback restarts the review then.
+  still run out during a round; the fallback then applies as before (the
+  provider's next account, or under `auto` a restart without it).
+- **Only a reading in range counts.** A negative use, or a fraction outside 0
+  to 1, is no reading; a window used past its whole is spent. A reading is
+  shown to a tenth of a percent, rounded down, so it never reaches a floor it
+  is under.
 
 Progress names what was passed over, for example `antigravity left out of
 this review: 4% of its weekly allowance left (resets …), below the 10% floor;
 reviewing with claude and codex.` The report, the attestation and the text
 result carry `allowance`: the floor, and for each provider the review
 considered what was left, in which window, when it resets, the account's
-label, and `leftOut`. A provider left out at the start is also a
-`providerFallback` with `reason: "low-allowance"` and `restarted: false`. The
-GitHub comment says a provider was left out for its allowance, never how much
-was left. `status` shows the floor and each provider's reading under
-`allowance`, and each account's in `accounts`; `doctor` shows them with its
-provider probe. Set `"allowanceFloorPercent": 0` to turn the choice off; the
+label, `leftOut`, and under `passedOver` each account passed over for being
+low with what it had left. A provider left out at the start is also a
+`providerFallback` with `reason: "low-allowance"` and `restarted: false`.
+Nothing is held, so it has the reset its CLI reported (`resetAt`, and the same
+time in `retryAfter`, both null when it named none) and the text says `resets
+…`, never `retry after`. The top-level `reason` and times of a
+`providerFallback` are those of the first provider it lists: when several
+were left out at the start, `byProvider` gives each one's own `reason`,
+`resetAt` and `retryAfter`, and a review that restarted names those it left
+out at its own start under `alsoLeftOut`, in the same form. The GitHub
+comment says a provider was left out for its allowance, never how much was
+left. `status` shows the floor and, under `allowance`, the reading of each
+provider that has no review accounts; each signed-in account's reading is in
+`accounts`. `doctor` shows them with its provider probe, for every signed-in
+account. A login a review would not accept, such as an API key, has no
+reading. Set `"allowanceFloorPercent": 0` to turn the choice off; the
 readings are still shown. The research and the bounds are in the
 [plan](plans/allowance-preflight.md).
 
@@ -375,8 +401,11 @@ under the login Sentinel inherits, exactly as before. With accounts:
 - **An account that is about to run out.** An account below the allowance
   floor is passed over while another is usable: it ranks after every account
   that is not low, the author's own included, and is used only when nothing
-  else is left. When every account of a provider is low, the provider itself
-  is low, and is left out as the preflight describes.
+  else is left. The author's own account is therefore used before another
+  account that is below the floor, and the review says so. When every
+  account of a provider is low, the provider itself is low, and is left out
+  as the preflight describes. With `"allowanceFloorPercent": 0` no account is
+  low and the order is the rotation alone.
 - **The author's own account, last.** When no other account of that
   provider is usable, the review uses the author's own, and the progress, the
   report, the attestation and the text result say so.

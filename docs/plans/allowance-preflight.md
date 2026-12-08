@@ -45,10 +45,12 @@ CLI's own interface.
    of each one that is signed in: of the inherited login for a provider
    without review accounts, of each signed-in account otherwise. A reading
    is the window with the least left among those that apply to the review's
-   models: Antigravity's buckets of the group that names the model, Claude
+   models: Antigravity's buckets of the group that lists the model by its
+   whole name, Claude
    Code's 5-hour and weekly windows and a model-scoped week of a model the
    review uses, the two windows of Codex's general limit. Anything but a
-   well-formed answer is no reading.
+   well-formed answer from a process that exited normally is no reading, and
+   so is an amount outside its range.
 2. **The floor.** A reading below `allowanceFloorPercent` of a window
    (10 by default, 0 to 90; 0 turns the choice off) is low. No reading is
    never low.
@@ -56,25 +58,33 @@ CLI's own interface.
    account that is not, the author's own included, and before one held for a
    failure. Among accounts of one rank the one with the most left goes
    first, then the least recently used. A usage-limit hold still keeps an
-   account out.
+   account out. With a floor of 0 the order is the rotation alone.
 4. **Providers.** A provider is low when its login is, or when every account
    the review may use is. Low providers are left out, all of them or none,
    only when the providers that are not low still give the review a provider
    other than the author's own family: under `auto`, and under `both` while
    two providers remain. So a low provider still reviews rather than leave
-   the author's family to review its own change alone, and it is tried again
-   when the provider that replaced it fails. An explicit provider or subset
-   never changes provider.
+   the author's family to review its own change alone. A restart after a
+   provider failed applies the same rule to the providers that remain, those
+   the failed round left out for their allowance included: a low provider
+   reviews again when the review would otherwise have no provider of another
+   family than the author's, or none, and stays out otherwise. For the plan a
+   provider left out is one that is not available, whoever the author is. An
+   explicit provider or subset never changes provider.
 5. **Nothing silent, nothing stored.** Progress names the provider or
    account passed over and what it had left. The report, the attestation and
    the text result carry `allowance` (the floor, and per provider what was
-   left, in which window, its reset, the account's label and `leftOut`). A
-   provider left out at the start is also a `providerFallback` with
-   `reason: "low-allowance"` and `restarted: false`. The pull request
-   comment names the provider and the reason, never an amount or an account.
-   No hold is written: the next review reads the allowance again.
-6. **`status` and `doctor`** show the floor and each provider's and
-   account's reading.
+   left, in which window, its reset, the account's label, `leftOut`, and the
+   accounts `passedOver`). A provider left out at the start is also a
+   `providerFallback` with `reason: "low-allowance"` and `restarted: false`,
+   with the reset its CLI reported and no invented retry time; `byProvider`
+   and `alsoLeftOut` name each provider's own reason when several are left
+   out. The pull request comment names the provider and the reason, never an
+   amount or an account. No hold is written: the next review reads the
+   allowance again.
+6. **`status` and `doctor`** show the floor, the reading of each provider
+   without review accounts, and of each signed-in account. A login a review
+   would not accept has no reading.
 
 ## What it guarantees, and no more
 

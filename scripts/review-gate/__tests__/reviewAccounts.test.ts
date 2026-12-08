@@ -174,8 +174,12 @@ describe('choosing an account', () => {
       .toEqual([['personal', false, true], ['team', true, false], ['spare', false, false]]);
     expect(ranked[1].allowance).toEqual(left(0));
     expect(labels(rankAccounts(list, { allowance: { team: left(0) }, floorPercent: 10, holds: { team: hold('usage-limit') } }))).toEqual(['personal', 'spare']);
-    // A floor of 0 marks nothing low; without readings the order is the rotation alone.
-    expect(rankAccounts(list, { allowance: { team: left(0) }, floorPercent: 0 }).every((account: { lowAllowance?: boolean }) => !account.lowAllowance)).toBe(true);
+    // A floor of 0 turns the choice off: nothing is low, and the order is the
+    // rotation alone, whatever is left; the reading is still attached.
+    const off = rankAccounts(list, { lastUsed, allowance: { personal: left(0), team: left(40), spare: left(99) }, floorPercent: 0 });
+    expect(labels(off)).toEqual(['personal', 'team', 'spare']);
+    expect(off.every((account: { lowAllowance?: boolean }) => account.lowAllowance === false)).toBe(true);
+    expect(off[2].allowance).toEqual(left(99));
     expect(labels(rankAccounts(list, { lastUsed, floorPercent: 10 }))).toEqual(['personal', 'team', 'spare']);
     expect(rankAccounts(list, { lastUsed })[0]).not.toHaveProperty('allowance');
     // A label is never read as an inherited property.
@@ -648,12 +652,16 @@ describe('gate review of the review accounts (ce97208)', () => {
     expect(result.allowance).toEqual({
       floorPercent: 10,
       providers: {
-        claude: { account: 'spare', remainingPercent: 73, window: 'weekly', resetAt: expect.any(String) },
+        claude: {
+          account: 'spare', remainingPercent: 73, window: 'weekly', resetAt: expect.any(String),
+          passedOver: [{ account: 'personal', remainingPercent: 0, window: 'weekly', resetAt: expect.any(String) }],
+        },
         codex: { remainingPercent: 96, window: 'weekly', resetAt: expect.any(String) },
       },
     });
-    expect(chosen.progress).toContain('claude account "personal" below the 10% allowance floor; this review uses "spare".');
-    expect(formatGateResult(result)).toContain('Allowance left (floor 10%): claude account "spare" 73% (weekly); codex 96% (weekly).');
+    expect(chosen.progress.some((line) => /^claude account "personal" has 0% of the weekly allowance left \(resets .+\), below the 10% floor; this review uses "spare"\.$/.test(line))).toBe(true);
+    expect(chosen.progress.some((line) => line.includes("author's own"))).toBe(false);
+    expect(formatGateResult(result)).toMatch(/Allowance left \(floor 10%\): claude account "spare" 73% \(weekly, resets [^)]+\), account "personal" 0% \(weekly, resets [^)]+\) passed over; codex 96% \(weekly, resets [^)]+\)\./);
     // No account is named in the pull request comment, and none is held.
     expect(renderGateComment(result)).not.toMatch(/spare|personal|73%/);
     expect((await readAccountState(chosen.paths)).holds).toEqual({ claude: {}, codex: {} });
@@ -669,7 +677,9 @@ describe('gate review of the review accounts (ce97208)', () => {
     });
     const result = await own.run();
     expect(result.accounts.claude).toEqual({ label: 'personal', authorOwn: true });
-    expect(own.progress).toContain('claude account "team" below the 10% allowance floor; this review uses "personal".');
+    expect(own.progress).toContain('claude account "team" has 2% of the 5-hour allowance left, below the 10% floor; this review uses "personal".');
+    expect(own.progress).toContain('Every other claude account is below the allowance floor; this review uses the author\'s own claude account "personal".');
+    expect(result.allowance.providers.claude.passedOver).toEqual([{ account: 'team', remainingPercent: 2, window: '5-hour', resetAt: null }]);
 
     // Every Claude account is low, and Codex is not: Codex reviews the Claude-authored change.
     const out = await review({
@@ -680,7 +690,10 @@ describe('gate review of the review accounts (ce97208)', () => {
     const dropped = await out.run();
     expect(dropped.providerSelection).toEqual(['codex']);
     expect(dropped.providerFallback).toMatchObject({ dropped: ['claude'], reason: 'low-allowance', restarted: false, message: '4% of its 5-hour allowance left, below the 10% floor' });
-    expect(dropped.allowance.providers.claude).toEqual({ remainingPercent: 4, window: '5-hour', resetAt: null, leftOut: true });
+    // The account with the most left speaks for the provider, by label.
+    expect(dropped.allowance.providers.claude).toEqual({ account: 'team', remainingPercent: 4, window: '5-hour', resetAt: null, leftOut: true });
+    expect(dropped.providerFallback).toMatchObject({ resetAt: null, retryAfter: null });
+    expect(formatGateResult(dropped)).toContain('Provider fallback: claude left out with its allowance below the floor; the review was planned without it.');
     expect(dropped).not.toHaveProperty('accounts');
     expect(out.calls.every((call) => call.provider === 'codex')).toBe(true);
 
@@ -721,9 +734,12 @@ describe('gate review of the review accounts (ce97208)', () => {
       return { code: 0, stdout: command === 'claude' ? JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }) : 'Logged in using ChatGPT', stderr: '' };
     });
     const result = await verifyPrerequisites('repo', { run, env: {}, config: { providers: 'claude' }, accounts });
-    // The required provider's account also carries its allowance (1.24.0):
-    // null here, since this CLI answers no usage request.
-    expect(result.accounts).toEqual({ claude: [{ label: 'team', signedIn: true, allowance: null }], codex: [{ label: 'main', signedIn: true }] });
+    // Every signed-in account also carries its allowance (1.24.0): null
+    // here, since these CLIs answer no usage request.
+    expect(result.accounts).toEqual({ claude: [{ label: 'team', signedIn: true, allowance: null }], codex: [{ label: 'main', signedIn: true, allowance: null }] });
+    // Each account is asked once, the one of the provider the requirement leaves out included.
+    expect(run.mock.calls.filter(([command, args]) => command === 'claude' && args[0] === '-p')).toHaveLength(1);
+    expect(run.mock.calls.filter(([command, args]) => command === 'codex' && args[0] === 'app-server')).toHaveLength(1);
     expect(result.allowanceFloorPercent).toBe(10);
     expect(result.providers.selected).toEqual(['claude']);
     expect(await verifyPrerequisites('repo', { run, env: {}, config: { providers: 'claude' } })).not.toHaveProperty('accounts');
@@ -746,8 +762,9 @@ describe('gate review of the review accounts (638f7be)', () => {
         return { code: 0, stdout: 'Logged in using ChatGPT', stderr: '' };
       });
       await expect(verifyPrerequisites('repo', { run, env: {}, config: { providers: 'claude' }, ...(accounts ? { accounts } : {}) })).rejects.toBe(cleanup);
-      // git and gh, and the codex account probe when accounts are configured.
-      expect(settled.sort()).toEqual(accounts ? ['codex', 'gh', 'git'] : ['gh', 'git']);
+      // git and gh, and the codex account's sign-in probe and allowance read
+      // (1.24.0) when accounts are configured.
+      expect(settled.sort()).toEqual(accounts ? ['codex', 'codex', 'gh', 'git'] : ['gh', 'git']);
     }
   });
 

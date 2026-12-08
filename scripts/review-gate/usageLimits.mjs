@@ -426,16 +426,22 @@ export function heldProviders(mode, candidates, holds = {}) {
 /**
  * One line naming the provider a review left out, and why: its usage limit,
  * a failure after its retry, or (1.24.0) an allowance below the floor, which
- * its CLI reported before the review started. `reasons` names each
- * provider's own when they differ.
+ * its CLI reported before the review started and which holds nothing: it has
+ * a reset, when the CLI named one, never a retry time. `byProvider` gives
+ * each provider's own reason and time when several were left out at the
+ * start; `alsoLeftOut` names those a restarted review left out from its
+ * start besides the provider it restarted without.
  */
 export function formatProviderFallback(fallback) {
   if (!fallback?.dropped?.length) return '';
-  const cause = (reason) => (reason === 'provider-failure' ? 'after it failed and its retry failed'
-    : reason === 'low-allowance' ? 'with its allowance below the floor' : 'after its usage limit');
-  const reasons = fallback.reasons && typeof fallback.reasons === 'object' ? fallback.reasons : null;
-  const who = reasons
-    ? fallback.dropped.map((provider) => `${provider} left out ${cause(Object.hasOwn(reasons, provider) ? reasons[provider] : fallback.reason)}`).join(', ')
-    : `${fallback.dropped.join(' and ')} left out ${cause(fallback.reason)}`;
-  return `Provider fallback: ${who} (retry after ${fallback.retryAfter ?? fallback.resetAt ?? 'unknown'}); ${fallback.restarted ? 'the review restarted from scratch without it' : 'the review was planned without it'}.`;
+  const cause = ({ reason, resetAt, retryAfter } = {}) => (reason === 'low-allowance'
+    ? `with its allowance below the floor${resetAt ? ` (resets ${resetAt})` : ''}`
+    : `after ${reason === 'provider-failure' ? 'it failed and its retry failed' : 'its usage limit'} (retry after ${retryAfter ?? resetAt ?? 'unknown'})`);
+  const records = (map) => (map && typeof map === 'object' && !Array.isArray(map) ? map : null);
+  const each = (providers, map) => providers.map((provider) => `${provider} left out ${cause(Object.hasOwn(map, provider) ? map[provider] : fallback)}`).join(', ');
+  const byProvider = records(fallback.byProvider);
+  const who = byProvider ? each(fallback.dropped, byProvider) : `${fallback.dropped.join(' and ')} left out ${cause(fallback)}`;
+  const also = records(fallback.alsoLeftOut);
+  const alsoLine = also && Object.keys(also).length ? ` Left out from the start as well: ${each(Object.keys(also), also)}.` : '';
+  return `Provider fallback: ${who}; ${fallback.restarted ? 'the review restarted from scratch without it' : 'the review was planned without it'}.${alsoLine}`;
 }

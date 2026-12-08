@@ -314,8 +314,9 @@ export async function markAccountsUsed(paths, accounts, { now = Date.now() } = {
  * an account below `floorPercent` ranks after every account that is not, the
  * author's own included, and before those held for a failure; within a rank
  * the account with the most left goes first, one without a reading after
- * those with one, and the least recently used breaks a tie. Without readings
- * the order is the rotation alone, as before.
+ * those with one, and the least recently used breaks a tie. Without readings,
+ * or with a floor of 0 (the choice turned off), the order is the rotation
+ * alone, as before; a reading is still attached, for the evidence.
  */
 export function rankAccounts(list = [], {
   holds = {}, lastUsed = {}, authorKey = null, excluded = [], signedIn = null, allowance = {}, floorPercent = 0,
@@ -328,7 +329,7 @@ export function rankAccounts(list = [], {
   const rank = (account) => (own(holds, account.label) ? 4 : 0) + (low(account) ? 2 : 0)
     + (authorKey !== null && account.key === authorKey ? 1 : 0);
   // Whole percents: a fraction of a percent never reorders the rotation.
-  const left = (account) => (reading(account) ? Math.round(reading(account).remainingPercent) : -1);
+  const left = (account) => (floorPercent > 0 && reading(account) ? Math.round(reading(account).remainingPercent) : -1);
   const used = (account) => Date.parse(own(lastUsed, account.label) ?? '') || 0;
   return usable
     .map((account, index) => ({ account, index }))

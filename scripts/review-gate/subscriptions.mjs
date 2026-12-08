@@ -104,6 +104,23 @@ async function authError(provider, { run, repoRoot, env, seen = null }) {
 }
 
 /**
+ * What a provider's inherited login has left of its allowance, or null: no
+ * reading is given for a login that does not satisfy subscription
+ * authentication, exactly as a review would not use it.
+ */
+export async function signedInAllowance(provider, { run = runProcess, repoRoot, env = process.env, models = [] } = {}) {
+  const safeEnv = strictSubscriptionEnvironment(env);
+  const seen = {};
+  try {
+    if (await authError(provider, { run, repoRoot, env: safeEnv, seen })) return null;
+  } catch (error) {
+    if (processTreeCleanupFailureCode(error)) throw error;
+    return null;
+  }
+  return readAllowance(provider, { run, env: safeEnv, models, usageStatus: seen.usageStatus });
+}
+
+/**
  * Wait for EVERY probe, then fail: a probe's process-tree cleanup failure is
  * raised only once its siblings have finished, never while they still run
  * (and that failure before any other rejection).
@@ -160,8 +177,10 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
  * lists each one's sign-in by label. A provider without accounts is probed
  * with the inherited login, as before. With `allowance` (`{ models }`), each
  * available provider without accounts, and each signed-in account, carries
- * the `allowance` its CLI reported, or null (allowance.mjs). Detection only
- * gathers the readings: what a review does with them is the caller's.
+ * the `allowance` its CLI reported, or null (allowance.mjs); `accounts:
+ * false` in it leaves the accounts unread, for a caller that reads them
+ * itself. Detection only gathers the readings: what a review does with them
+ * is the caller's.
  */
 export async function detectSubscriptions(repoRoot, {
   mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null, allowance = null,
@@ -182,7 +201,9 @@ export async function detectSubscriptions(repoRoot, {
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);
       const list = accounts?.[provider];
       if (list?.length) {
-        const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, { run, env: safeEnv, allowance }))[provider];
+        const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, {
+          run, env: safeEnv, allowance: allowance?.accounts === false ? null : allowance,
+        }))[provider];
         accountStatus[provider] = status;
         if (!status.some((account) => account.signedIn)) {
           throw new Error(`No configured ${provider} account is signed in through its subscription: ${status.map((account) => `${account.label}: ${account.error}`).join(' ')}`);

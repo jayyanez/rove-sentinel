@@ -58,9 +58,12 @@ allowance. Nothing was run against an account.
 ### Whether either CLI exposes the remaining allowance
 
 Superseded by 1.24.0: both interfaces below, and Antigravity's `agy usage`,
-are now read before a review, and `rankAccounts` ranks by what is left. See
-the [allowance preflight](allowance-preflight.md). What follows is the
-research as it stood when the accounts were built.
+are now read before a review, and `rankAccounts` ranks by what is left: an
+account below the allowance floor after every account that is not, the
+author's own included, and within a rank the most left first, before the
+least recently used. That replaces the ranking rule under "Intended
+behaviour" below. See the [allowance preflight](allowance-preflight.md).
+What follows is the research as it stood when the accounts were built.
 
 Neither offers a documented, supported, non-interactive way for another
 program to read how much of a subscription's allowance is left before it

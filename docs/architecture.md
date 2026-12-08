@@ -140,10 +140,12 @@ is usable; a failing account is held and the review restarts with the
 provider's next account before the provider is dropped.
 From 1.24.0 the review also asks each signed-in provider's own CLI, and each
 account's, how much of its usage windows is left, before any reviewer starts.
-An account below the project's floor is passed over, and under `auto` or
-`both` a provider below it is left out while a provider other than the
-author's own family remains. A reading never refuses or fails a review, and
-with none the choice is what it was. See
+An account below the project's floor is passed over. Under `auto` a provider
+below it is left out while a provider other than the author's own family
+remains; under `both`, while two providers remain as well. A restart after a
+provider failed applies the same rule to the providers that remain, those
+left out for their allowance included. A reading never refuses or fails a
+review, and with none the choice is what it was. See
 [allowance preflight](models.md#allowance-preflight).
 
 Author-family routing adapts to which providers are installed and authenticated
