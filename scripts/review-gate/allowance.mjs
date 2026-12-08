@@ -55,20 +55,28 @@ const shown = (value) => Math.floor(value * 10) / 10;
 // "gemini-4neon" is not.
 const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
 
-// An ISO 8601 date and time with a zone: seconds and their fraction are
-// optional, and an offset is +hh, +hhmm or +hh:mm.
-const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/;
+// The reset times that are read, and no other: seconds since the epoch, or
+// an ISO 8601 calendar date and time of day with a zone, in the extended
+// format (2026-01-02T03:04:05Z) or the basic one (20260102T030405Z), with
+// optional seconds and a fraction of them after a point or a comma, and Z or
+// an offset of hours and optional minutes. A week date, an ordinal date, a
+// time without a zone and any other spelling are not read: the window that
+// names one is not counted, which leaves the preflight with less to go on
+// and never with a wrong amount.
+const ISO_EXTENDED = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/;
+const ISO_BASIC = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(?:(\d{2})(?:[.,](\d+))?)?(?:Z|([+-])(\d{2})(\d{2})?)$/;
 
 /**
- * The instant an ISO 8601 date and time with a zone names, in milliseconds
- * (with the fraction the text gives, so an instant just after the epoch is
- * not the epoch), or NaN. Only a real calendar date and clock time: the
- * instant is computed here, and no parser that reads February 30 as March 2
- * is asked.
+ * The instant such a text names: whole milliseconds since the epoch and the
+ * fraction of a millisecond after them, kept apart so that an instant a
+ * hair after the epoch, or after now, is not taken for it. Null for any
+ * other text, or a date or time of day that does not exist; 24:00 is the
+ * end of its day. The instant is computed here: no parser that reads
+ * February 30 as March 2 is asked.
  */
 function isoTime(text) {
-  const match = ISO_TIME.exec(text);
-  if (!match) return Number.NaN;
+  const match = ISO_EXTENDED.exec(text) ?? ISO_BASIC.exec(text);
+  if (!match) return null;
   const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
   const second = Number(match[6] ?? 0);
   const offsetHours = Number(match[9] ?? 0);
@@ -76,11 +84,21 @@ function isoTime(text) {
   // setUTCFullYear: Date.UTC reads a year under 100 as one of the 1900s.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return Number.NaN;
-  if (hour > 23 || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) return Number.NaN;
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   const fraction = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && fraction === 0;
+  if ((hour > 23 && !endOfDay) || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) return null;
   const offset = (match[8] === '-' ? -1 : 1) * (offsetHours * 60 + offsetMinutes) * 60_000;
-  return date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 + fraction - offset;
+  // Whole numbers only, so nothing is rounded away; the fraction stays apart.
+  const whole = date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 - offset + Math.floor(fraction);
+  return { whole, fraction: fraction - Math.floor(fraction) };
+}
+
+/** The same, for a number of seconds since the epoch; null outside the range of a date. */
+function secondsTime(seconds) {
+  const ms = seconds * 1000;
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
+  return { whole: Math.floor(ms), fraction: ms - Math.floor(ms) };
 }
 
 /**
@@ -99,13 +117,15 @@ function windowOf(window, amount, reset, now) {
   const unreset = { window, remainingPercent, resetAt: null, ...amount };
   // No reset named: the window counts as it is.
   if (reset === undefined || reset === null) return unreset;
-  const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? isoTime(reset) : Number.NaN;
-  // A reset that is no time at all (unreadable, not a real date, or outside
-  // the range of one) leaves it unknown whether the amount still holds: not
-  // a window.
-  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
-  if (ms === 0) return unreset;
-  return ms > now ? { ...unreset, resetAt: new Date(ms).toISOString() } : null;
+  const time = typeof reset === 'number' ? secondsTime(reset) : typeof reset === 'string' ? isoTime(reset) : null;
+  // A reset that is no time that is read (unreadable, not a real date, or
+  // outside the range of one) leaves it unknown whether the amount still
+  // holds: not a window.
+  if (!time) return null;
+  if (time.whole === 0 && time.fraction === 0) return unreset;
+  const ahead = time.whole > now || (time.whole === now && time.fraction > 0);
+  // Recorded to the millisecond, rounded up: never a time before the reset.
+  return ahead ? { ...unreset, resetAt: new Date(time.whole + (time.fraction > 0 ? 1 : 0)).toISOString() } : null;
 }
 
 /**

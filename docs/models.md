@@ -309,10 +309,15 @@ and one under it, however close, always is; the percentage a reading shows
 is for people, and text rounds it down to a tenth. A window whose reported reset has passed,
 when it is read or when the review chooses, has refilled and is not counted;
 a window that names no reset, or the epoch itself, counts as it is, and one
-whose reset is not a time Sentinel can read for certain (seconds since the
-epoch, or an ISO 8601 date and time with a zone, of a real calendar date) is
-not counted, nor is one whose amount is outside its range; the windows beside
-such a window still count. A reading under the floor is cited, in every
+whose reset is not written in a form Sentinel reads is not counted, nor is
+one whose amount is outside its range; the windows beside such a window
+still count. The forms read are seconds since the epoch, and an ISO 8601
+calendar date and time of day with a zone, in the extended format
+(`2026-01-02T03:04:05Z`) or the basic one, of a real date and time of day.
+Any other spelling, a week or an ordinal date among them, is not read: its
+window is not counted, which leaves the preflight with less to go on and
+never with a wrong amount, and the fallback covers a provider that then runs
+out. A reading under the floor is cited, in every
 message and record, by the window that is under it, with a percentage that
 is under the floor too. The Claude Code and Codex
 requests are experimental at their providers: an answer Sentinel cannot read,

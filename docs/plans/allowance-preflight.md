@@ -53,9 +53,12 @@ CLI's own interface.
    Claude Code's 5-hour and weekly windows; the two windows of Codex's
    general limit. A window whose reported reset has passed, when it is read
    or when the review chooses, is not counted; one that names no reset, or
-   the epoch itself, counts as it is, and one whose reset is not a time that
-   can be read for certain (seconds since the epoch, or an ISO 8601 date and
-   time with a zone, of a real calendar date) is not counted. A reading
+   the epoch itself, counts as it is, and one whose reset is not written in
+   a form that is read is not counted: the forms read are seconds since the
+   epoch, and an ISO 8601 calendar date and time of day with a zone, in the
+   extended or the basic format, of a real date and time of day. Any other
+   spelling, a week or an ordinal date among them, is not read, which leaves
+   the preflight with less to go on and never with a wrong amount. A reading
    under the floor is cited by the window that is under it, with a
    percentage under it. Anything but a well-formed answer from a process
    that exited normally is no reading. A window whose amount is outside its

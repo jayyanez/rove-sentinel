@@ -12,11 +12,13 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
   the two windows of Codex's general limit; the least-left window deciding on the exact
   amounts; a window whose reset has passed not counted, when it is read or later, one that
-  names no reset (or the epoch itself, however it is written) counted as it is, every ISO 8601
-  date and time with a zone read as the same instant (with or without seconds, a fraction, a
-  colon in the offset), an instant just after the epoch a reset that has passed, and a window
-  whose reset is no readable time, or no real calendar date, not counted while the windows
-  beside it are; a reading under the floor
+  names no reset (or the epoch itself, however it is written) counted as it is, an ISO 8601
+  calendar date and time with a zone read as the same instant in the extended and the basic
+  format (with or without seconds, a fraction after a point or a comma, a colon in the offset,
+  24:00 as the end of a day), an instant a fraction of a millisecond after the epoch a reset
+  that has passed and one that much ahead of now a reset ahead, and a window whose reset is in
+  no form that is read (a week or an ordinal date, no zone), or no real date or time of day,
+  not counted while the windows beside it are; a reading under the floor
   cited by the window that is under it in the CLI's own unit, and never recorded or shown as
   having reached the floor; each CLI's answer found
   among its output lines, a Codex answer that carries an error being one; no reading for a

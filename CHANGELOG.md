@@ -38,9 +38,10 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   window with the least left. Each window is compared with the floor in the unit its CLI gave,
   with no conversion in between, so an amount equal to the floor is never low and one under it,
   however close, always is (text shows a percentage to a tenth, rounded down). A window whose
-  reset is not a time that can be read for certain (seconds since the epoch, or an ISO 8601 date
-  and time with a zone, of a real calendar date) is not counted; one that names no reset, or
-  the epoch itself, counts as it is; and a reading under the floor
+  reset is not written in a form that is read is not counted (the forms read are seconds since
+  the epoch, and an ISO 8601 calendar date and time of day with a zone, in the extended or the
+  basic format, of a real date and time of day; a week or an ordinal date and any other
+  spelling are not); one that names no reset, or the epoch itself, counts as it is; and a reading under the floor
   is cited by the window that is under it, with a percentage under the floor. A window whose reported reset has passed, when it is read or when the
   review chooses, is not counted; one that names no reset counts as it is.
 - **No reading changes nothing.** The Claude Code and Codex requests are experimental at their

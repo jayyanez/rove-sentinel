@@ -260,21 +260,39 @@ describe('an allowance read from a provider CLI answer', () => {
     const ahead = new Date(now).getUTCFullYear() + 1;
     const instant = Date.UTC(ahead, 2, 5, 10, 30, 0);
     for (const written of [`${ahead}-03-05T10:30:00Z`, `${ahead}-03-05T10:30Z`, `${ahead}-03-05T10:30:00.000000Z`, `${ahead}-03-05T12:30:00+02:00`,
-      `${ahead}-03-05T12:30+0200`, `${ahead}-03-05T12:30:00+02`, `${ahead}-03-05T05:00:00-05:30`, `${ahead}-03-05T10:30:00+00:00`]) {
+      `${ahead}-03-05T12:30+0200`, `${ahead}-03-05T12:30:00+02`, `${ahead}-03-05T05:00:00-05:30`, `${ahead}-03-05T10:30:00+00:00`,
+      // The basic format, a decimal comma, and 24:00 as the end of the day before.
+      `${ahead}0305T103000Z`, `${ahead}0305T1030Z`, `${ahead}0305T123000+0200`, `${ahead}0305T123000,000+02`, `${ahead}-03-05T10:30:00,0Z`,
+      `${ahead}-03-04T24:00:00-10:30`, `${ahead}0304T2400-1030`]) {
       const named = agyUsage(0.5, 0.6);
       named.command.data.groups[0].buckets[0].reset_time = written;
       expect([written, antigravityAllowance(named, { models: ['gemini-4-neon'], now }).resetAt]).toEqual([written, new Date(instant).toISOString()]);
     }
     const leap = agyUsage(0.5, 0.6);
     leap.command.data.groups[0].buckets[0].reset_time = '2028-02-29T00:00:00.123456+00:00';
-    expect(antigravityAllowance(leap, { models: ['gemini-4-neon'], now }).resetAt).toBe('2028-02-29T00:00:00.123Z');
+    // Recorded to the millisecond, rounded up: never a time before the reset.
+    expect(antigravityAllowance(leap, { models: ['gemini-4-neon'], now }).resetAt).toBe('2028-02-29T00:00:00.124Z');
+    // A reset a fraction of a millisecond ahead is ahead, when it is read and when the review chooses.
+    for (const soon of [(now + 0.5) / 1000, new Date(now).toISOString().replace('Z', '5Z'), new Date(now).toISOString().replace(/\.(\d{3})Z$/, ',$10001+00:00')]) {
+      const close = agyUsage(0.01, 0.5);
+      close.command.data.groups[0].buckets[0].reset_time = soon as never;
+      const read = antigravityAllowance(close, { models: ['gemini-4-neon'], now });
+      expect(read).toMatchObject({ window: 'weekly', remainingPercent: 1, resetAt: iso(now + 1) });
+      expect(currentAllowance(read, now)).toMatchObject({ window: 'weekly' });
+      expect(currentAllowance(read, now + 1)).toMatchObject({ window: '5-hour' });
+    }
+    const exactlyNow = agyUsage(0.01, 0.5);
+    exactlyNow.command.data.groups[0].buckets[0].reset_time = iso(now);
+    expect(antigravityAllowance(exactlyNow, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour' });
     // An instant just after the epoch is not the epoch: it is a reset that has passed.
-    for (const justAfter of ['1970-01-01T00:00:00.0001Z', '1970-01-01T00:00:00.000000001+00:00', 0.0000001]) {
+    for (const justAfter of ['1970-01-01T00:00:00.0001Z', '1970-01-01T00:00:00.000000001+00:00', 0.0000001,
+      // The same hair after the epoch behind an offset: nothing of it is rounded away.
+      '1970-01-01T02:00:00.00000000000000000001+02:00', '19700101T020000,0000000000000000000001+0200']) {
       const after = agyUsage(0.01, 0.5);
       after.command.data.groups[0].buckets[0].reset_time = justAfter as never;
       expect(antigravityAllowance(after, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
     }
-    for (const epoch of ['1970-01-01T00:00:00Z', '1970-01-01T00:00Z', '1970-01-01T00:00:00.000+00:00', '1970-01-01T02:00:00+02:00', 0]) {
+    for (const epoch of ['1970-01-01T00:00:00Z', '1970-01-01T00:00Z', '1970-01-01T00:00:00.000+00:00', '1970-01-01T02:00:00+02:00', '19700101T000000Z', '1969-12-31T24:00:00Z', 0]) {
       const none = agyUsage(0.01, 0.5);
       none.command.data.groups[0].buckets[0].reset_time = epoch as never;
       expect(antigravityAllowance(none, { models: ['gemini-4-neon'], now })).toMatchObject({ window: 'weekly', remainingPercent: 1, resetAt: null });
@@ -290,9 +308,13 @@ describe('an allowance read from a provider CLI answer', () => {
     // is not on the calendar is no time, whatever a lenient parser makes of it.
     const year = new Date(now).getUTCFullYear() + 1;
     for (const unreadable of ['soon', '', 'not-a-date', {}, [], true, Number.NaN, Infinity, 1e30, -1e30, '+275760-09-13T00:00:00.001Z',
-      `${year}-02-30T00:00:00Z`, `${year}-13-01T00:00:00Z`, `${year}-04-31T12:00:00Z`, `${year}-01-01T24:00:00Z`, `${year}-01-01T10:61:00Z`,
-      `${year}-01-01T10:00:00+24:00`, `${year}-01-01T10:00:00+01:60`,
-      `${year}-01-01`, `${year}-01-01T10:00:00`, `January 1, ${year}`, `${year}/01/01 10:00`]) {
+      `${year}-02-30T00:00:00Z`, `${year}-13-01T00:00:00Z`, `${year}-04-31T12:00:00Z`, `${year}-01-01T10:61:00Z`,
+      // 24:00 is the end of a day; no other time of day reaches 24.
+      `${year}-01-01T24:00:01Z`, `${year}-01-01T24:30:00Z`, `${year}-01-01T24:00:00.5Z`, `${year}-01-01T25:00:00Z`,
+      `${year}-01-01T10:00:00+24:00`, `${year}-01-01T10:00:00+01:60`, `${year}0230T000000Z`,
+      // Not among the forms that are read: a date alone, no zone, a week or an ordinal date, a mixed format.
+      `${year}-01-01`, `${year}-01-01T10:00:00`, `${year}-W01-1T10:00:00Z`, `${year}-001T10:00:00Z`, `${year}0101T10:00:00Z`,
+      `January 1, ${year}`, `${year}/01/01 10:00`]) {
       const odd = agyUsage(0.01, 0.5);
       odd.command.data.groups[0].buckets[0].reset_time = unreadable as never;
       expect(antigravityAllowance(odd, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', remainingPercent: 50, windows: [{ window: '5-hour' }] });
