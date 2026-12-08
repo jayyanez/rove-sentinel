@@ -295,7 +295,10 @@ The search is the system's own, less the working directory: the
 variable `PATH` as the system reads it (whatever its letter case on Windows,
 that exact name elsewhere), its absolute folders in order, a file the user
 may execute. A relative entry of `PATH` is not searched, a folder inside the
-checkout is skipped, and so is a link whose target is inside it. The request runs in the
+checkout is skipped, and so is a link whose target is inside it; what is
+started is the file itself, by its own path with every link followed, so it
+is the file that was checked. `doctor`, which probes the providers and every
+account, finds each provider's program once for both. The request runs in the
 directory and environment of the sign-in probe before it, so both read the
 same login. A reading is the window with the least left. Each window is
 compared with the floor in the unit its CLI gave, with no conversion in
@@ -304,7 +307,9 @@ against what the floor leaves. So an amount equal to the floor is never low,
 and one under it, however close, always is; the percentage a reading shows
 is for people, and text rounds it down to a tenth. A window whose reported reset has passed,
 when it is read or when the review chooses, has refilled and is not counted;
-a window that names no reset counts as it is. The Claude Code and Codex
+a window that names no reset counts as it is, and one whose reset is no
+readable time is not counted. A reading under the floor is cited, in the
+progress line and the evidence, by the window that is under it. The Claude Code and Codex
 requests are experimental at their providers: an answer Sentinel cannot read,
 an amount outside its range, an error or a time limit is simply no reading,
 and a provider without a reading is chosen exactly as before. One failure is

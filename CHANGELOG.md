@@ -26,8 +26,9 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   `status --allowance` shows no reading for it. Windows looks in the working directory first,
   and these probes run in the repository, so until now a file named as a provider's program in
   the checkout could be started there. The search reads `PATH` as the system does (any letter
-  case on Windows, that exact name elsewhere), searches its absolute folders only, and skips a
-  folder inside the checkout and a link whose target is inside it. A reviewer process is still
+  case on Windows, that exact name elsewhere), searches its absolute folders only, skips a
+  folder inside the checkout and a link whose target is inside it, and starts the file itself
+  with every link followed. `doctor` finds each provider's program once for its two detections. A reviewer process is still
   started by the provider's name, in a folder Sentinel creates for it outside the checkout.
 - **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
   review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
@@ -35,7 +36,9 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
   window with the least left. Each window is compared with the floor in the unit its CLI gave,
   with no conversion in between, so an amount equal to the floor is never low and one under it,
-  however close, always is (text shows a percentage to a tenth, rounded down). A window whose reported reset has passed, when it is read or when the
+  however close, always is (text shows a percentage to a tenth, rounded down). A window whose
+  reset is no readable time is not counted, and a reading under the floor is cited by the
+  window that is under it. A window whose reported reset has passed, when it is read or when the
   review chooses, is not counted; one that names no reset counts as it is.
 - **No reading changes nothing.** The Claude Code and Codex requests are experimental at their
   providers. An answer that cannot be read, an amount outside its range, an error, a non-zero

@@ -59,17 +59,24 @@ const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/
  * A window from the amount its answer gives, `{ usedPercent }` or
  * `{ remainingFraction }`, kept beside the percentage left so the floor is
  * compared with what the CLI said (`lowWindow`), and the reset it names: its
- * ISO time when it is ahead. No time, or the epoch itself, is no reset, and
- * the window counts as it is. Any other time that is not ahead means the
- * window has refilled since the amount was measured: such a window is not
- * one (null), and neither is an amount outside its range.
+ * ISO time when it is ahead. No reset named, or the epoch itself, is no
+ * reset, and the window counts as it is. Any other time that is not ahead
+ * means the window has refilled since the amount was measured: such a window
+ * is not one (null), and neither is one whose reset is no readable time, nor
+ * an amount outside its range.
  */
 function windowOf(window, amount, reset, now) {
   const remainingPercent = 'usedPercent' in amount ? leftOfUsed(amount.usedPercent) : leftOfFraction(amount.remainingFraction);
   if (remainingPercent === null) return null;
+  const unreset = { window, remainingPercent, resetAt: null, ...amount };
+  // No reset named: the window counts as it is.
+  if (reset === undefined || reset === null) return unreset;
   const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? Date.parse(reset) : Number.NaN;
-  if (!Number.isFinite(ms) || ms === 0) return { window, remainingPercent, resetAt: null, ...amount };
-  return ms > now ? { window, remainingPercent, resetAt: new Date(ms).toISOString(), ...amount } : null;
+  // A reset that is no time at all (unreadable, or outside the range of a
+  // date) leaves it unknown whether the amount still holds: not a window.
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
+  if (ms === 0) return unreset;
+  return ms > now ? { ...unreset, resetAt: new Date(ms).toISOString() } : null;
 }
 
 /**
@@ -196,9 +203,27 @@ export function isLowAllowance(value, floorPercent = LIMITS.allowanceFloorPercen
   return windows.some((entry) => lowWindow(entry, floorPercent));
 }
 
-/** "4% of its weekly allowance left (resets 2026-01-02T03:04:05.000Z)" */
-export function describeAllowance(value) {
-  return `${shown(value.remainingPercent)}% of its ${value.window} allowance left${value.resetAt ? ` (resets ${value.resetAt})` : ''}`;
+/**
+ * The window a reading is cited by. For a reading under the floor, the
+ * window that is under it, in its own unit, with the least left: the one
+ * the choice was made on, whatever the percentages say. Otherwise the window
+ * with the least left.
+ */
+export function citedWindow(value, floorPercent = 0) {
+  if (!isObject(value)) return null;
+  const windows = Array.isArray(value.windows) && value.windows.length ? value.windows : [value];
+  const low = floorPercent > 0 ? windows.filter((entry) => lowWindow(entry, floorPercent)) : [];
+  return leastLeft(low.length ? low : windows);
+}
+
+/**
+ * "4% of its weekly allowance left (resets 2026-01-02T03:04:05.000Z)". With
+ * the floor a window is under, the percentage shown is under it too: a
+ * fraction a hair below the floor may convert to the floor itself.
+ */
+export function describeAllowance(value, { below } = {}) {
+  const percent = below > 0 && lowWindow(value, below) ? Math.min(shown(value.remainingPercent), shown(below - 0.1)) : shown(value.remainingPercent);
+  return `${percent}% of its ${value.window} allowance left${value.resetAt ? ` (resets ${value.resetAt})` : ''}`;
 }
 
 /**
@@ -242,7 +267,7 @@ export function lowAllowanceRecord(value, floorPercent, { now = Date.now() } = {
     since: new Date(now).toISOString(),
     resetAt: value.resetAt ?? null,
     retryAfter: null,
-    message: `${describeAllowance({ ...value, resetAt: null })}, below the ${floorPercent}% floor`,
+    message: `${describeAllowance({ ...value, resetAt: null }, { below: floorPercent })}, below the ${floorPercent}% floor`,
   };
 }
 
@@ -346,10 +371,11 @@ export function codexRateLimitsAnswer(stdout) {
 }
 
 /**
- * A provider's program as a provider detection starts it: its absolute path
- * on PATH alone (no package manager's folder), a file the user may execute,
- * never a file in `cwd` (Windows looks in the working directory first, and
- * that directory is a checkout), or null when PATH has none. An injected
+ * A provider's program as a provider detection starts it: the file its name
+ * leads to on PATH alone (no package manager's folder), by its own absolute
+ * path with every link followed, a file the user may execute, never a file
+ * in `cwd` (Windows looks in the working directory first, and that directory
+ * is a checkout), or null when PATH has none. An injected
  * runner (tests) is given the bare name.
  */
 export async function providerProgram(provider, { run = runProcess, env = process.env, cwd, resolve, platform = process.platform } = {}) {
@@ -359,7 +385,8 @@ export async function providerProgram(provider, { run = runProcess, env = proces
   const search = { PATH: getEnvValue(env, 'PATH', { platform }) ?? '' };
   const extensions = platform === 'win32' ? getEnvValue(env, 'PATHEXT', { platform }) : undefined;
   if (typeof extensions === 'string') search.PATHEXT = extensions;
-  return find(providerCommand(provider), { env: search, exclude: [cwd], managed: false, executable: true, platform });
+  // The file itself, not a link to it: what was checked is what is started.
+  return find(providerCommand(provider), { env: search, exclude: [cwd], managed: false, executable: true, canonical: true, platform });
 }
 
 /**

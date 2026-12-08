@@ -145,7 +145,7 @@ also asks the own CLI of each provider it may use, and of each account it may
 use, how much of its usage windows is left, before any reviewer starts. An account below the project's floor is passed over. For a
 change routed by its author's family, a provider below the floor is left out
 under `auto` while a provider other than the author's own family remains,
-and under `both` while two providers remain as well. A restart after a
+and under `both` while two providers that are not low remain as well. A restart after a
 provider failed detects and reads again, and applies the same rule, those
 left out for their allowance included. A reading never refuses or fails a
 review, and with none the choice is what it was; only a probe whose process

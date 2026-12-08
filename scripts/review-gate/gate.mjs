@@ -92,6 +92,7 @@ import { deferCommand } from './dispositions.mjs';
 import {
   allowanceFloor,
   allowanceModels,
+  citedWindow,
   currentReadings,
   describeAllowance,
   formatAllowance,
@@ -2022,6 +2023,11 @@ async function runGateWithLease({
   // Empty until the providers are detected, and whenever nothing was read.
   const floorPercent = allowanceFloor(effectiveConfig);
   let allowanceReadings = { providers: {}, accounts: {} };
+  // Whether any CLI gave this round a reading, one that has since expired
+  // included: a restart then detects and chooses anew.
+  let allowanceWasRead = false;
+  const wasRead = (readings) => [...Object.values(readings?.providers ?? {}),
+    ...Object.values(readings?.accounts ?? {}).flatMap((byLabel) => Object.values(byLabel ?? {}))].some(Boolean);
   // The author's own account is excluded only for the author's provider.
   const accountCandidates = (provider, signedIn = null) => rankAccounts(accounts[provider], {
     holds: accountHolds(provider),
@@ -2043,7 +2049,10 @@ async function runGateWithLease({
     if (refusal) throw new Error(refusal);
     const held = heldProviders(providerMode, candidates, usageLimits);
     selectedProviders = selectProviders(providerMode, candidates.filter((provider) => !held.includes(provider)));
-    if (!dryRun && injectedAllowance) allowanceReadings = currentReadings(injectedAllowance);
+    if (!dryRun && injectedAllowance) {
+      allowanceWasRead = wasRead(injectedAllowance);
+      allowanceReadings = currentReadings(injectedAllowance);
+    }
   } else {
     subscriptions = await detectSubscriptions(context.repoRoot, {
       mode: providerMode,
@@ -2053,8 +2062,10 @@ async function runGateWithLease({
       allowance: { models: allowanceModels(effectiveConfig) },
     });
     selectedProviders = subscriptions.selected;
+    const gathered = subscriptionAllowance(subscriptions);
+    allowanceWasRead = wasRead(gathered);
     // As of one instant, now that every probe has answered.
-    allowanceReadings = currentReadings(subscriptionAllowance(subscriptions));
+    allowanceReadings = currentReadings(gathered);
   }
   if (subscriptions) {
     const before = [...subscriptions.selected];
@@ -2082,18 +2093,16 @@ async function runGateWithLease({
   const lowProvider = (provider) => (accountProviders.includes(provider)
     ? firstAccount(provider)?.lowAllowance === true
     : isLowAllowance(allowanceReadings.providers?.[provider], floorPercent));
-  // Whether any CLI gave this round a reading: a restart then chooses anew.
-  const allowanceWasRead = [...Object.values(allowanceReadings.providers ?? {}),
-    ...Object.values(allowanceReadings.accounts ?? {}).flatMap((byLabel) => Object.values(byLabel))].some(Boolean);
   const lowProviders = selectedProviders.filter(lowProvider);
   // A provider this review already switched accounts for goes on with its
   // next account, as the switch announced, whatever that account has left.
   const allowanceChoice = leaveOutLowAllowance(providerMode, selectedProviders, lowProviders, { author, keep: [...switchedAccounts] });
   selectedProviders = allowanceChoice.selected;
   for (const provider of allowanceChoice.leftOut) {
-    const left = providerReading(provider);
+    // Cited by the window that is under the floor, which the choice was made on.
+    const left = citedWindow(providerReading(provider), floorPercent);
     usageLimits[provider] = lowAllowanceRecord(left, floorPercent);
-    progress(`${provider} left out of this review: ${describeAllowance(left)}, below the ${floorPercent}% floor; reviewing with ${selectedProviders.join(' and ')}.`);
+    progress(`${provider} left out of this review: ${describeAllowance(left, { below: floorPercent })}, below the ${floorPercent}% floor; reviewing with ${selectedProviders.join(' and ')}.`);
   }
   if (lowProviders.length && !allowanceChoice.leftOut.length) {
     progress(`${lowProviders.join(' and ')} ${lowProviders.length > 1 ? 'are' : 'is'} below the ${floorPercent}% allowance floor, and no other provider can take ${lowProviders.length > 1 ? 'their' : 'its'} place in this review; it goes on with ${lowProviders.length > 1 ? 'them' : 'it'}.`);
@@ -2114,7 +2123,7 @@ async function runGateWithLease({
     const passedOver = ranked[0].lowAllowance ? [] : ranked.slice(1).filter((account) => account.lowAllowance === true && !account.held);
     if (passedOver.length) {
       accountsPassedOver[provider] = passedOver;
-      progress(`${provider} ${passedOver.map((account) => `account "${account.label}" has ${describeAllowance(account.allowance).replace(' its ', ' the ')}`).join(', ')}, below the ${floorPercent}% floor; this review uses "${ranked[0].label}".`);
+      progress(`${provider} ${passedOver.map((account) => `account "${account.label}" has ${describeAllowance(citedWindow(account.allowance, floorPercent), { below: floorPercent }).replace(' its ', ' the ')}`).join(', ')}, below the ${floorPercent}% floor; this review uses "${ranked[0].label}".`);
     }
     if (ranked[0].authorOwn) {
       // With accounts passed over for their allowance, "usable" would
@@ -2193,10 +2202,14 @@ async function runGateWithLease({
       }
       : null;
   // What each provider this review considered had left, as read at its
-  // start: the chosen account's for a provider with accounts (the account
-  // with the most left, for one left out), and the accounts passed over for
-  // being low. A provider whose CLI gave no reading is not listed.
-  const amountLeft = ({ remainingPercent, window, resetAt }) => ({ remainingPercent, window, resetAt });
+  // start: the chosen account's for a provider with accounts (the account it
+  // would have reviewed with, for one left out), and the accounts passed
+  // over for their allowance. Each is cited by the window the choice was
+  // made on. A provider whose CLI gave no reading is not listed.
+  const amountLeft = (value) => {
+    const { remainingPercent, window, resetAt } = citedWindow(value, floorPercent);
+    return { remainingPercent, window, resetAt: resetAt ?? null };
+  };
   const allowanceProviders = Object.fromEntries([...selectedProviders, ...allowanceChoice.leftOut].map((provider) => {
     const account = accountSelection[provider] ?? (accountProviders.includes(provider) ? firstAccount(provider) : null);
     const left = account ? account.allowance ?? null : providerReading(provider);

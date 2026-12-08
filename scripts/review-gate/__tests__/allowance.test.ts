@@ -13,6 +13,7 @@ import {
   allowanceFloor,
   allowanceModels,
   antigravityAllowance,
+  citedWindow,
   claudeAllowance,
   claudeUsageResponse,
   codexAllowance,
@@ -33,11 +34,11 @@ import { LIMITS } from '../constants.mjs';
 import { reviewPolicySnapshot } from '../context.mjs';
 import { formatGateResult, runGate } from '../gate.mjs';
 import { renderGateComment } from '../github.mjs';
-import { gateStatus, providerAllowances } from '../install.mjs';
+import { gateStatus, providerAllowances, verifyPrerequisites } from '../install.mjs';
 import { runProcess } from '../process.mjs';
 import { ensureState, readReport } from '../storage.mjs';
 import { resolveExecutable } from '../toolLanes.mjs';
-import { detectSubscriptions, probeAccountSignIns } from '../subscriptions.mjs';
+import { detectSubscriptions, probeAccountSignIns, providerPrograms } from '../subscriptions.mjs';
 import { ProviderUsageLimitError, formatProviderFallback, readProviderHolds } from '../usageLimits.mjs';
 
 // Real repositories and Git worktrees: Windows needs more than the default.
@@ -190,6 +191,20 @@ describe('an allowance read from a provider CLI answer', () => {
       expect(isLowAllowance(claudeAllowance(claudeUsage(100 - floor + 1e-9), { now }), floor)).toBe(true);
       expect(isLowAllowance(codexAllowance({ rateLimits: { primary: { usedPercent: 100 - floor, windowDurationMins: 300 } } }, { now }), floor)).toBe(false);
     }
+    // A reading under the floor is cited by the window that is under it, in its own unit,
+    // whatever the converted percentages say, and never shown as having reached the floor.
+    const hair = 0.09999999999999999;
+    expect(hair).toBeLessThan(0.1);
+    const tied = antigravityAllowance(agyUsage(0.1, hair), { models: ['gemini-4-neon'], now });
+    expect(isLowAllowance(tied, 10)).toBe(true);
+    expect(citedWindow(tied, 10)).toMatchObject({ window: '5-hour', remainingFraction: hair, resetAt: iso(now + 3_600_000) });
+    expect(describeAllowance(citedWindow(tied, 10), { below: 10 })).toBe(`9.9% of its 5-hour allowance left (resets ${iso(now + 3_600_000)})`);
+    expect(lowAllowanceRecord(citedWindow(tied, 10), 10, { now })).toMatchObject({ resetAt: iso(now + 3_600_000), message: '9.9% of its 5-hour allowance left, below the 10% floor' });
+    // Not low at this floor: the window with the least left, as before.
+    expect(citedWindow(tied, 5)).toMatchObject({ window: tied.window });
+    expect(citedWindow(tied)).toMatchObject({ window: tied.window });
+    expect(citedWindow(null, 10)).toBeNull();
+    expect(describeAllowance({ window: 'weekly', remainingPercent: 12.34, resetAt: null }, { below: 10 })).toBe('12.3% of its weekly allowance left');
     // Low when any window is, whichever is reported as having the least left.
     expect(isLowAllowance({ window: 'weekly', remainingPercent: 50, windows: [{ window: 'weekly', remainingPercent: 50 }, { window: '5-hour', usedPercent: 95, remainingPercent: 5 }] }, 10)).toBe(true);
     expect(isLowAllowance({ window: 'weekly', remainingPercent: 5, resetAt: null }, 10)).toBe(true);
@@ -226,6 +241,17 @@ describe('an allowance read from a provider CLI answer', () => {
     before.command.data.groups[0].buckets[0].reset_time = '1969-12-31T23:59:00Z';
     expect(antigravityAllowance(before, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
     expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: -60 } } }, { now })).toBeNull();
+    // A reset that is no readable time leaves it unknown whether the amount holds:
+    // that window is not one, and the windows beside it still are.
+    for (const unreadable of ['soon', '', 'not-a-date', {}, [], true, Number.NaN, Infinity, 1e30, -1e30, '+275760-09-13T00:00:00.001Z']) {
+      const odd = agyUsage(0.01, 0.5);
+      odd.command.data.groups[0].buckets[0].reset_time = unreadable as never;
+      expect(antigravityAllowance(odd, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', remainingPercent: 50, windows: [{ window: '5-hour' }] });
+      expect(claudeAllowance(claudeUsage(99, { five_hour: { utilization: 20, resets_at: iso(now + 60_000) }, seven_day: { utilization: 99, resets_at: unreadable } }), { now }))
+        .toMatchObject({ window: '5-hour', remainingPercent: 80, windows: [{ window: '5-hour' }] });
+      expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: unreadable }, secondary: { usedPercent: 20, windowDurationMins: 10080 } } }, { now }))
+        .toMatchObject({ window: 'weekly', remainingPercent: 80, windows: [{ window: 'weekly' }] });
+    }
   });
 
   it('counts no window whose reported reset has passed', () => {
@@ -502,8 +528,9 @@ describe('reading an allowance from the provider CLI', () => {
     if (linked) {
       expect(await providerProgram('claude', { run: runProcess, env: pathOf(links), cwd: checkout })).toBeNull();
       expect(await providerProgram('claude', { run: runProcess, env: pathOf(links, bin), cwd: checkout })).toBe(path.join(await real(bin), file));
-      // The same link is the program when the folder it points into is not the working directory.
-      expect(await providerProgram('claude', { run: runProcess, env: pathOf(links), cwd: bin })).toBe(path.join(await real(links), file));
+      // Elsewhere the link leads to the program, and the file itself is what is
+      // started: the link may be pointed at another file afterwards.
+      expect(await providerProgram('claude', { run: runProcess, env: pathOf(links), cwd: bin })).toBe(path.join(await real(checkout), file));
     }
     if (process.platform === 'win32') {
       expect(await providerProgram('claude', { run: runProcess, env: { ...pathOf(), LOCALAPPDATA: managed }, cwd: checkout })).toBeNull();
@@ -530,7 +557,11 @@ describe('reading an allowance from the provider CLI', () => {
       expect(await readAllowance(provider, { run, env: { PATH: 'bin' }, cwd: checkout, models: ['gemini-4-neon'], resolve: none, now })).toBeNull();
     }
     expect(run).not.toHaveBeenCalled();
-    expect(seen[0]).toEqual(['claude', { env: { PATH: 'bin' }, exclude: [checkout], managed: false, executable: true, platform: process.platform }]);
+    expect(seen[0]).toEqual(['claude', { env: { PATH: 'bin' }, exclude: [checkout], managed: false, executable: true, canonical: true, platform: process.platform }]);
+    // A folder directly under a volume root is inside it: the root already ends with the separator.
+    const root = path.parse(checkout).root;
+    expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root] })).toBeNull();
+    expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root], canonical: true })).toBeNull();
     // The program a resolver names is the one started.
     const found = async () => path.join(bin, file);
     expect(await readAllowance('claude', { run, env: {}, cwd: checkout, resolve: found, now })).toMatchObject({ remainingPercent: 71 });
@@ -699,6 +730,17 @@ describe('provider detection with allowance readings', () => {
     expect(detected.selected).toEqual(['claude']);
     expect(resolved.map(([name]) => name)).toEqual(['claude']);
     expect(run.mock.calls.map(([command, args]) => [command, args[0]])).toEqual([[program('claude'), '--version'], [program('claude'), 'auth'], [program('claude'), '-p']]);
+    // Doctor runs two detections (the providers, and every account): one search per provider serves both.
+    run.mockClear();
+    resolved.length = 0;
+    const withGit = vi.fn(async (command: string, args: string[], options: unknown) => (['git', 'gh'].includes(command)
+      ? { code: 0, stdout: `${command} ok`, stderr: '' } : run(command, args, options as never)));
+    const doctor = await verifyPrerequisites('repo', { run: withGit, env, config: { providers: 'claude' }, accounts, resolve });
+    expect(resolved.map(([name]) => name).sort()).toEqual(['agy', 'claude', 'codex']);
+    expect(doctor.accounts.claude).toEqual([{ label: 'team', signedIn: true, allowance: expect.objectContaining({ remainingPercent: 71 }) }]);
+    expect(doctor.accounts.codex).toEqual([{ label: 'main', signedIn: false, error: 'codex is not installed: no codex program was found on PATH.' }]);
+    expect(new Set(run.mock.calls.map(([command]) => command))).toEqual(new Set([program('claude')]));
+    expect(await providerPrograms('repo', { run, env, resolve })).toEqual({ claude: program('claude'), antigravity: program('agy'), codex: null });
     // A program the caller already resolved is the one used, with no second search.
     run.mockClear();
     resolved.length = 0;

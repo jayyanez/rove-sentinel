@@ -131,6 +131,17 @@ export async function signedInAllowance(provider, { run = runProcess, repoRoot, 
 }
 
 /**
+ * Each provider's program, resolved once, for a caller that runs more than
+ * one detection (doctor): `{ claude: '<absolute path>', codex: null }`.
+ */
+export async function providerPrograms(repoRoot, { run = runProcess, env = process.env, resolve } = {}) {
+  const safeEnv = strictSubscriptionEnvironment(env);
+  return Object.fromEntries(await Promise.all(PROVIDERS.map(async (provider) => [
+    provider, await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve }),
+  ])));
+}
+
+/**
  * Wait for EVERY probe, then fail: a probe's process-tree cleanup failure is
  * raised only once its siblings have finished, never while they still run
  * (and that failure before any other rejection).
@@ -205,11 +216,13 @@ export async function probeAccountSignIns(repoRoot, accounts, {
  * itself. Every process started for one provider (version, sign-in,
  * allowance) is one program, resolved once on PATH and never a file in
  * `repoRoot`; a provider with none on PATH is not available. `resolve`
- * replaces how the program is found. Detection only gathers the readings: what a review does with them
+ * replaces how the program is found, and `programs` names the program a
+ * caller already resolved for a provider (null: none on PATH). Detection only gathers the readings: what a review does with them
  * is the caller's.
  */
 export async function detectSubscriptions(repoRoot, {
   mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null, allowance = null, resolve,
+  programs = null,
 } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const wanted = wantedProviders(mode, exclude);
@@ -223,7 +236,8 @@ export async function detectSubscriptions(repoRoot, {
     let reading;
     try {
       const probeEnv = provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv;
-      const command = await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
+      const command = programs && Object.hasOwn(programs, provider)
+        ? programs[provider] : await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
       if (!command) throw new Error(notInstalled(provider));
       const version = await run(command, ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);

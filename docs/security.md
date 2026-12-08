@@ -89,8 +89,9 @@ once on `PATH` alone: an absolute path, never a file in the checkout, and
 none when `PATH` has none. Windows looks in the working directory first, and
 these probes run in the repository, so before 1.24.0 a file named as a
 provider's program in the checkout could be started there. The search skips
-a folder inside the checkout and a link whose target is inside it, and does
-not search a relative entry of `PATH`. This is the detection's guarantee: a
+a folder inside the checkout and a link whose target is inside it, does not
+search a relative entry of `PATH`, and starts the file itself, with every
+link followed, so what runs is the file that was checked. This is the detection's guarantee: a
 reviewer process is started by the provider's name, as before, in a folder
 Sentinel creates for it outside the checkout. The request runs with the
 directory and environment of the sign-in probe before it. The

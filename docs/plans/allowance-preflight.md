@@ -53,7 +53,8 @@ CLI's own interface.
    Claude Code's 5-hour and weekly windows; the two windows of Codex's
    general limit. A window whose reported reset has passed, when it is read
    or when the review chooses, is not counted; one that names no reset
-   counts as it is. Anything but a well-formed answer from a process that
+   counts as it is, and one whose reset is no readable time is not counted.
+   A reading under the floor is cited by the window that is under it. Anything but a well-formed answer from a process that
    exited normally is no reading, and so is an amount outside its range.
 2. **Not read.** A week scoped to one Claude model (its display name cannot
    be matched to a configured identifier or alias for certain) and any Codex
@@ -112,8 +113,9 @@ CLI's own interface.
   verified is raised, as for a sign-in probe; any other failure is no reading.
 - Every process a provider detection starts for one provider (version,
   sign-in and allowance) is one program, resolved once on `PATH` alone:
-  never a file in the working directory or a link into it, and none when
-  `PATH` has none; a relative entry of `PATH` is not searched. The read runs
+  never a file in the working directory or a link into it, the file itself
+  with every link followed, and none when `PATH` has none; a relative entry
+  of `PATH` is not searched. The read runs
   with the directory and environment of the sign-in probe. A reviewer
   process is outside this guarantee: it is started by name, as before, in a
   folder Sentinel creates.

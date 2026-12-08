@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CHARTER_VERSION, GATE_VERSION, LIMITS, TASK_PREFIX } from './constants.mjs';
-import { detectSubscriptions, probeAccountSignIns, settleEvery, signedInAllowance } from './subscriptions.mjs';
+import { detectSubscriptions, probeAccountSignIns, providerPrograms, settleEvery, signedInAllowance } from './subscriptions.mjs';
 import { ACCOUNTS_FILE_VARIABLE, loadAccounts, readAccountState } from './accounts.mjs';
 import { readProviderHolds } from './usageLimits.mjs';
 import { allowanceFloor, allowanceModels } from './allowance.mjs';
@@ -377,7 +377,8 @@ async function currentHooksPath(repoRoot) {
 
 export async function verifyPrerequisites(
   repoRoot,
-  { run = runProcess, env: sourceEnvironment = process.env, config = {}, accounts = null } = {},
+  // `resolve`: test seam for how a provider's program is found.
+  { run = runProcess, env: sourceEnvironment = process.env, config = {}, accounts = null, resolve } = {},
 ) {
   const env = detachedWatcherEnvironment(sourceEnvironment);
   const probe = async (label, command, args) => {
@@ -393,6 +394,9 @@ export async function verifyPrerequisites(
     }
     return (result.stdout || result.stderr).split(/\r?\n/).find(Boolean) || 'available';
   };
+  // One program per provider for both detections below: the provider probe
+  // and the probe of every account start the same file.
+  const programs = await providerPrograms(repoRoot, { run, env, resolve });
   // Every probe is awaited before one's failure is raised: a process-tree
   // cleanup failure never leaves a sibling probe running unseen.
   const [subscriptions, git, gh, accountSignIns] = await settleEvery([
@@ -401,12 +405,13 @@ export async function verifyPrerequisites(
     // are read once, by the probe of every account below.
     detectSubscriptions(repoRoot, {
       mode: config.providers ?? 'auto', run, env, ...(accounts ? { accounts } : {}), allowance: { models: allowanceModels(config), accounts: false },
+      programs,
     }),
     probe('Git version check', 'git', ['--version']),
     probe('GitHub CLI authentication check', 'gh', ['auth', 'status']),
     // Every configured account, by label, the providers the requirement
     // leaves out included: the file is the user's, not the policy's.
-    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env, allowance: { models: allowanceModels(config) } }) : null,
+    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env, allowance: { models: allowanceModels(config) }, programs }) : null,
   ]);
   validateModelClients(config, subscriptions);
   return {
