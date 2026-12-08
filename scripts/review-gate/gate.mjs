@@ -2127,8 +2127,8 @@ async function runGateWithLease({
     accountAlternatives[provider] = ranked.slice(1).map((account) => account.label);
     // The accounts a better one was chosen over for their allowance alone:
     // low, not held (a held one ranks last for its hold) and not the
-    // author's own (which ranks after the others whatever it has left). They
-    // stay the last alternatives of a restart.
+    // author's own (an account of another holder that is not low outranks
+    // it whatever it has left). They stay the last alternatives of a restart.
     const passedOver = ranked[0].lowAllowance ? []
       : ranked.slice(1).filter((account) => account.lowAllowance === true && !account.held && !account.authorOwn);
     if (passedOver.length) {

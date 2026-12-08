@@ -35,7 +35,7 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   started by the provider's name, in a folder Sentinel creates for it outside the checkout.
 - **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
   review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
-  which apply to every model; the two windows of Codex's general limit, the one named `codex`. A week scoped to one
+  which apply to every model; the two windows of Codex's general limit, the one named `codex` or not named. A week scoped to one
   Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
   window with the least left. Each window is compared with the floor in the unit its CLI gave,
   with no conversion in between, so an amount equal to the floor is never low and one under it,
@@ -92,7 +92,8 @@ snapshot digest, so a branch's next review after the update is a new lineage.
 - **`doctor` and `status --allowance`.** `doctor` shows `allowanceFloorPercent`, each selected
   provider's reading in `providers.availability`, and every signed-in account's in `accounts`.
   `status --allowance` shows the floor and, under `allowance`, the reading of each provider
-  that has no review accounts, and each signed-in account's in `accounts`. A login a review
+  that has no review accounts (none when the accounts file cannot be read), and each signed-in
+  account's in `accounts`. A login a review
   would not accept (signed out, an API key) has no reading. Plain `status` starts no process
   for a reading: only what it started before, the sign-in probe of each configured review
   account.

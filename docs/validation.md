@@ -9,7 +9,7 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   of the group whose description lists the review's model by the same words as its identifier
   (never a longer or shorter name, nor the same letters joined differently), and only from the
   usage command's own answer and under the heading the CLI writes, every letter of a name
-  counting; Claude
+  and accent counting however it is encoded; Claude
   Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
   the two windows of Codex's general limit and of no limit under another name; the least-left
   window deciding on the exact
@@ -46,8 +46,7 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   program for a provider's version, sign-in probe and read, for the inherited login and for
   each review account, a provider with none reported as not installed; Antigravity's answer reused
   from the sign-in probe, within the read's output bound, so `agy usage --json` runs once; and
-  a process tree whose cleanup could not be verified, and a read the stopping watcher ended,
-  raised, never swallowed.
+  a process tree whose cleanup could not be verified raised, never swallowed.
 - **The process runner:** `endInputWhen` against a real child that answers after its first line
   and exits at the end of its input (no answer when the input ends at once, the answer when it
   is kept open), an answer that arrives in pieces, a server that never answers ended at the time limit, and a predicate that

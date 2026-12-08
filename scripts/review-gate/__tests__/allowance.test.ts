@@ -165,6 +165,13 @@ describe('an allowance read from a provider CLI answer', () => {
     lettered.command.data.groups[0].description = 'Models within this group: Gemini 4 Neon \u03b2, Gemini 4 Neon\u00e9';
     expect(antigravityAllowance(lettered, { models: ['gemini-4-neon'], now })).toBeNull();
     expect(antigravityAllowance(lettered, { models: ['gemini-4-neon-\u03b2'], now })).toMatchObject({ remainingPercent: 16 });
+    // An accent counts too, however it is encoded: as one letter, or as a letter and a mark after it.
+    for (const accented of ['Gemini 4 Neo\u0144', 'Gemini 4 Neon\u0301']) {
+      lettered.command.data.groups[0].description = `Models within this group: ${accented}`;
+      expect(antigravityAllowance(lettered, { models: ['gemini-4-neon'], now })).toBeNull();
+      expect(antigravityAllowance(lettered, { models: ['gemini-4-neo\u0144'], now })).toMatchObject({ remainingPercent: 16 });
+      expect(antigravityAllowance(lettered, { models: ['gemini-4-neon\u0301'], now })).toMatchObject({ remainingPercent: 16 });
+    }
   });
 
   it('takes no amount outside its range for a reading, and never rounds one up', () => {
@@ -795,11 +802,6 @@ describe('reading an allowance from the provider CLI', () => {
       }
     }
     expect(await readAllowance('another-provider', { run: async () => ok('') })).toBeNull();
-    // A read the stopping watcher ended is not a CLI that gave no reading.
-    const stopped = async () => { throw Object.assign(new Error('Shared review watcher stopped claude.'), { code: 'TERMINATED' }); };
-    for (const provider of ['claude', 'codex', 'antigravity']) {
-      await expect(readAllowance(provider, { run: stopped, models: ['gemini-4-neon'], now })).rejects.toMatchObject({ code: 'TERMINATED' });
-    }
   });
 });
 
@@ -923,7 +925,9 @@ describe('provider detection with allowance readings', () => {
   });
 
   it('takes no reading from an Antigravity answer whose sign-in fields are not what the CLI writes', async () => {
-    for (const odd of [{ loggedIn: 'true' }, { loggedIn: 1 }, { loggedIn: null }, { authMethod: 7 }, { authMethod: ['google'] }]) {
+    for (const odd of [{ loggedIn: 'true' }, { loggedIn: 1 }, { loggedIn: null }, { authMethod: 7 }, { authMethod: ['google'] },
+      // A method that is not a Google sign-in, whatever else the answer carries.
+      { authMethod: 'none' }, { authMethod: '' }, { loggedIn: true, authMethod: 'token' }]) {
       const run = probe({ antigravity: { ...agyUsage(0.01), ...odd } });
       const result = await detectSubscriptions('repo', { run, env, allowance, mode: 'antigravity' });
       // The sign-in is judged as before; the reading is not taken.

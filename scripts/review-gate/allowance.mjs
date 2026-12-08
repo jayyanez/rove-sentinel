@@ -54,9 +54,11 @@ const leftOfFraction = (fraction) => (finite(fraction) && fraction >= 0 && fract
 const shown = (value) => Math.floor(Number((value * 10).toPrecision(12))) / 10;
 // A model identifier and a listed name as their words, without case or
 // punctuation: "gemini-4-neon" and "Gemini 4 Neon" are the same words;
-// "gemini-4neon" is not. Every letter and digit counts, of any script, so a
-// name with another letter after it is another name.
-const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() : '');
+// "gemini-4neon" is not. Every letter, mark and digit counts, of any script,
+// in one normal form, so a name with another letter or an accent is another
+// name however it is encoded.
+const words = (text) => (typeof text === 'string'
+  ? text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() : '');
 
 // The reset times that are read, and no other: seconds since the epoch, or
 // an ISO 8601 calendar date and time of day with a zone, in the extended
@@ -513,8 +515,7 @@ export async function providerProgram(provider, { run = runProcess, env = proces
  * sign-in probe ran in, and `program` the program it started (resolved here
  * when the caller has none). `usageStatus` is an `agy usage --json` answer
  * already at hand (the sign-in probe's). Only a process tree whose cleanup
- * could not be verified, or a read the stopping watcher ended, is raised, as
- * for any provider process.
+ * could not be verified is raised, as for any provider process.
  */
 export async function readAllowance(provider, {
   run = runProcess, env = process.env, models = [], usageStatus, now: fixedNow, cwd, resolve, program: given,
@@ -548,9 +549,7 @@ export async function readAllowance(provider, {
       return result.code === 0 ? codexAllowance(codexRateLimitsAnswer(result.stdout), { now: clock() }) : null;
     }
   } catch (error) {
-    // A tree that could not be cleaned up, and a read the stopping watcher
-    // ended: neither is a CLI that gave no reading.
-    if (processTreeCleanupFailureCode(error) || error?.code === 'TERMINATED') throw error;
+    if (processTreeCleanupFailureCode(error)) throw error;
   }
   return null;
 }

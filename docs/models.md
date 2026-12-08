@@ -282,7 +282,7 @@ not held for its usage limit and not already fallen back from in this review.
 | --- | --- | --- |
 | Antigravity | `agy usage --json`, the command that is already its sign-in probe | The weekly and 5-hour buckets of the model group that lists the review's model |
 | Claude Code | One usage request to a `claude -p` session, with no prompt | The 5-hour and weekly windows that apply to every model |
-| Codex | One rate-limit request to `codex app-server` | The two windows of its general limit (the one named `codex`) |
+| Codex | One rate-limit request to `codex app-server` | The two windows of its general limit (the one named `codex`, or not named) |
 
 No model is called and no allowance is spent; no token is read and Sentinel
 calls no provider endpoint itself. From 1.24.0 every process a provider
@@ -333,9 +333,9 @@ cleaned up stops the review, as any provider process in that state does.
 What is not read: a week scoped to one Claude model, any Codex limit other
 than its general one, and any Antigravity bucket other than the weekly and
 5-hour ones. For Antigravity the models of every role of the provider are
-looked up, a role the round does not run included: the reading is the least
-left among their groups, so it may be lower than the round needs, never
-higher. A model group of Antigravity applies only when
+looked up, a role the round does not run included, and the reading is the
+least left among the groups that list one of them: it may be lower than the
+round needs, and it says nothing of a model no group lists. A model group of Antigravity applies only when
 its description lists the model by the same words as the configured
 identifier (`gemini-4-neon` is "Gemini 4 Neon"); any other spelling gives no
 reading. Running out of a window that is not read is the fallback's to handle.
@@ -395,8 +395,9 @@ provider was left out for its allowance, never how much was left.
 `doctor` shows the floor (`allowanceFloorPercent`), the reading of each
 selected provider that has no review accounts in `providers.availability`,
 and every signed-in account's in `accounts`. `status --allowance` shows the floor and, under `allowance`, the
-reading of each provider that has no review accounts, and each signed-in
-account's in `accounts`; plain `status` starts no process for a reading,
+reading of each provider that has no review accounts (none when the
+accounts file cannot be read, since a review does not start then), and each
+signed-in account's in `accounts`; plain `status` starts no process for a reading,
 only what it started before: the sign-in probe of each configured review
 account. Both read for the installed policy's models, so under a temporary
 `--model` override of Antigravity a review may read another model group. A
@@ -471,9 +472,10 @@ under the login Sentinel inherits, exactly as before. With accounts:
   is left out as the preflight describes. With `"allowanceFloorPercent": 0` no account is
   low and the order is the rotation alone.
 - **The author's own account, last.** When no other account of that
-  provider is usable, or none is usable at or above the allowance floor, the
-  review uses the author's own, and the progress, the report, the attestation
-  and the text result say so, and which of the two it was.
+  provider is usable, or the others are below the allowance floor and the
+  author's own is not, the review uses the author's own, and the progress,
+  the report, the attestation and the text result say so, and which of the
+  two it was.
 - **A switch of accounts is kept.** Once a review has switched accounts for a
   provider, it goes on with that provider's next account whatever that
   account has left: the provider is not left out for its allowance in the

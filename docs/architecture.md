@@ -142,7 +142,7 @@ provider is dropped.
 From 1.24.0 every process a provider detection starts for one provider is one
 program, resolved once on `PATH` and never a file in the checkout. The review
 also asks the own CLI of each provider it may use, and of each account it may
-use, how much of its usage windows is left, before any reviewer starts. An account below the project's floor ranks after those that are not. For a
+use, how much of its usage windows is left, before any reviewer starts. An account below the project's floor ranks after those that are not, and before one held for a failure. For a
 change routed by its author's family, a provider below the floor is left out
 under `auto` while a provider other than the author's own family remains,
 and under `both` while two providers that are not low remain as well. A restart after a
