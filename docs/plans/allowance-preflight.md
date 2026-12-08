@@ -42,49 +42,59 @@ CLI's own interface.
 ## Intended behaviour
 
 1. **Reading.** A review that detects its providers also reads the allowance
-   of each one that is signed in: of the inherited login for a provider
-   without review accounts, of each signed-in account otherwise. A reading
-   is the window with the least left among those that apply to the review's
-   models: Antigravity's buckets of the group that lists the model by its
-   whole name, Claude
-   Code's 5-hour and weekly windows and a model-scoped week of a model the
-   review uses, the two windows of Codex's general limit. Anything but a
-   well-formed answer from a process that exited normally is no reading, and
-   so is an amount outside its range.
-2. **The floor.** A reading below `allowanceFloorPercent` of a window
+   of each provider the requirement lets it use: of the inherited login for
+   a provider without review accounts, otherwise of each account that is
+   signed in, not held for its usage limit and not already fallen back from.
+   A reading is the window with the least left, to a tenth of a percent
+   rounded down, among: Antigravity's buckets of the group whose description
+   lists the review's model by the same words as its identifier; Claude
+   Code's 5-hour and weekly windows; the two windows of Codex's general
+   limit. A window whose reported reset has passed when the review chooses
+   is not counted. Anything but a well-formed answer from a process that
+   exited normally is no reading, and so is an amount outside its range.
+2. **Not read.** A week scoped to one Claude model (its display name cannot
+   be matched to a configured identifier or alias for certain) and any Codex
+   limit but the general one. Running out of one is the fallback's to handle.
+3. **The floor.** A reading below `allowanceFloorPercent` of a window
    (10 by default, 0 to 90; 0 turns the choice off) is low. No reading is
    never low.
-3. **Accounts.** Within a provider, an account that is low ranks after every
+4. **Accounts.** Within a provider, an account that is low ranks after every
    account that is not, the author's own included, and before one held for a
    failure. Among accounts of one rank the one with the most left goes
-   first, then the least recently used. A usage-limit hold still keeps an
-   account out. With a floor of 0 the order is the rotation alone.
-4. **Providers.** A provider is low when its login is, or when every account
+   first, compared in whole percents, then the least recently used. A
+   usage-limit hold still keeps an account out. With a floor of 0 the order
+   is the rotation alone. A provider a review already switched accounts for
+   goes on with its next account, whatever that has left.
+5. **Providers.** A provider is low when its login is, or when every account
    the review may use is. Low providers are left out, all of them or none,
    only when the providers that are not low still give the review a provider
-   other than the author's own family: under `auto`, and under `both` while
-   two providers remain. So a low provider still reviews rather than leave
-   the author's family to review its own change alone. A restart after a
-   provider failed applies the same rule to the providers that remain, those
-   the failed round left out for their allowance included: a low provider
-   reviews again when the review would otherwise have no provider of another
-   family than the author's, or none, and stays out otherwise. For the plan a
-   provider left out is one that is not available, whoever the author is. An
-   explicit provider or subset never changes provider.
-5. **Nothing silent, nothing stored.** Progress names the provider or
+   other than the author's own family: under `auto`, and under `both` when
+   two providers remain as well. So a low provider still reviews rather than
+   leave the author's family to review its own change alone. Only a change
+   routed by its author's family is affected (Claude, Antigravity, Codex or
+   a person); for any other author label the charter names the reviewer and
+   no provider is left out. An explicit provider or subset never changes
+   provider.
+6. **Restarts.** A restart after a provider failed detects its providers and
+   reads their allowances afresh, and applies the same rule. The providers
+   it may use include those the failed round left out for their allowance,
+   so the review does not fail closed for want of a provider while one of
+   them could review.
+7. **Nothing silent, nothing stored.** Progress names the provider or
    account passed over and what it had left. The report, the attestation and
    the text result carry `allowance` (the floor, and per provider what was
    left, in which window, its reset, the account's label, `leftOut`, and the
    accounts `passedOver`). A provider left out at the start is also a
    `providerFallback` with `reason: "low-allowance"` and `restarted: false`,
-   with the reset its CLI reported and no invented retry time; `byProvider`
-   and `alsoLeftOut` name each provider's own reason when several are left
-   out. The pull request comment names the provider and the reason, never an
+   with the reset its CLI reported and no retry time; `byProvider` and
+   `alsoLeftOut` name each provider's own reason when several are left out.
+   The pull request comment names the provider and the reason, never an
    amount or an account. No hold is written: the next review reads the
    allowance again.
-6. **`status` and `doctor`** show the floor, the reading of each provider
-   without review accounts, and of each signed-in account. A login a review
-   would not accept has no reading.
+8. **`doctor` and `status --allowance`** show the floor, the reading of each
+   provider without review accounts, and of each signed-in account. A login
+   a review would not accept has no reading. Plain `status` reads nothing:
+   an automatic update checks an engine's health through it.
 
 ## What it guarantees, and no more
 
@@ -94,37 +104,49 @@ CLI's own interface.
 - The read is one bounded process per provider or account, run as every
   provider process is. Only a process tree whose cleanup could not be
   verified is raised, as for a sign-in probe; any other failure is no reading.
+- The request starts the provider's program found on `PATH`, never a file in
+  the working directory, with the directory and environment of the sign-in
+  probe before it.
 - The Claude Code and Codex interfaces are experimental at their providers.
   If one changes or goes away, its provider has no reading and the
   usage-limit fallback handles a provider that runs out, as before.
 - The preflight does not predict a review's cost. A provider above the floor
-  can still run out during a round; the fallback restarts the review then.
+  can still run out during a round; the fallback applies then.
+- The readings are taken as of one instant, once every probe has answered.
+  An allowance that changes after that instant is the fallback's to handle.
 
 ## Security
 
-No credential is read or sent. The Claude Code request runs with
-`--safe-mode`, `--no-session-persistence` and `--strict-mcp-config`, so no
-project or user customization, hook or MCP server is loaded for it, and
-outside the repository. The readings are amounts of a person's own
-subscription: they stay in local state and local output, and are left out of
-the pull request comment, as account labels are.
+No credential is read or sent. Each request starts the program found on
+`PATH`, never one in the checkout (Windows looks in the working directory
+first). The Claude Code request runs with `--safe-mode`,
+`--no-session-persistence` and `--strict-mcp-config`, so no project or user
+customization, hook or MCP server is loaded for it. The readings are amounts
+of a person's own subscription: they stay in local state and local output,
+and are left out of the pull request comment, as account labels are.
 
 ## Acceptance
 
-1. Parsing: each provider's answer, the least-left window, a model-scoped
-   week only for its model, a group only for its model, resets in the past,
-   and every malformed answer as no reading.
-2. Reading: the exact request of each CLI; Antigravity's answer reused from
-   the sign-in probe; a non-zero exit, another shape, an error answer, a time
-   limit and a missing CLI as no reading; a cleanup failure raised.
+1. Parsing: each provider's answer, the least-left window, a model group
+   only for a model it lists by the same words, no model-scoped Claude week,
+   resets in the past, amounts outside their range, a reading just under the
+   floor, and every malformed answer as no reading.
+2. Reading: the exact request of each CLI, started from `PATH` and never
+   from the working directory, in the sign-in probe's directory;
+   Antigravity's answer reused from the sign-in probe within the read's
+   bound; a non-zero exit, another shape, an error answer, a time limit and
+   a missing program as no reading; a cleanup failure raised.
 3. The process runner keeps input open until the output is accepted, ends it
    then, and still ends a server that never answers at the time limit.
 4. Ranking: most left first, no reading after a reading, low after the
-   author's own and before a failure hold, a usage limit never.
+   author's own and before a failure hold, a usage limit never, the rotation
+   alone at a floor of 0.
 5. The gate: a low lead provider replaced from the start with no reviewer
    call to it; kept when only the author's family would remain; brought back
-   when its replacement reaches a usage limit; `both` and explicit
-   requirements; the project floor; a low account passed over; every account
-   low; evidence in the report, the text result and the comment.
-6. `pnpm verify` passes. Live: each CLI's read, `status` and `doctor`, and
-   one review that leaves a low provider out.
+   when its replacement reaches a usage limit; a restart when the only
+   provider kept fails; an author label the charter routes; a window that
+   has refilled; `both` and explicit requirements; the project floor; a low
+   account passed over; every account low; a switch of accounts kept;
+   evidence in the report, the text result and the comment.
+6. `pnpm verify` passes. Live: each CLI's read, `status --allowance` and
+   `doctor`, and one review that leaves a low provider out.

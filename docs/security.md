@@ -82,9 +82,13 @@ subscription's allowance is left ([allowance preflight](models.md#allowance-pref
 `agy usage --json`, one usage request to a `claude -p` session, and one
 rate-limit request to `codex app-server`. These are local requests to the
 CLI under your login; Sentinel reads no token, calls no provider endpoint
-itself, and calls no model for them. The Claude Code request runs with
-`--safe-mode`, `--no-session-persistence` and `--strict-mcp-config`, outside
-the repository, so it loads no hook, MCP server or project customization.
+itself, and calls no model for them. Each request starts the provider's
+program found on `PATH`, never a file in the checkout (Windows looks in the
+working directory first), with the directory and environment of the sign-in
+probe before it. The Claude Code request runs with `--safe-mode`,
+`--no-session-persistence` and `--strict-mcp-config`, so it loads no hook,
+MCP server or project customization. `status` starts these requests only
+with `--allowance`.
 What is left of an allowance is recorded in local reports, attestations and
 output only; a GitHub comment says that a provider was left out for its
 allowance, never an amount or an account.

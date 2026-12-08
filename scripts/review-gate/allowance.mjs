@@ -1,8 +1,7 @@
-import os from 'node:os';
-
 import { LIMITS } from './constants.mjs';
 import { PROVIDERS, providerCommand, providerProfiles } from './modelSettings.mjs';
 import { antigravityEnvironment, processTreeCleanupFailureCode, runProcess } from './process.mjs';
+import { resolveExecutable } from './toolLanes.mjs';
 
 /**
  * Allowance preflight (1.24.0, docs/plans/allowance-preflight.md): how much
@@ -23,6 +22,14 @@ import { antigravityEnvironment, processTreeCleanupFailureCode, runProcess } fro
  * - A reading only reorders or leaves out; it never refuses a review. The
  *   usage-limit fallback (usageLimits.mjs) still handles a provider that runs
  *   out during a round.
+ * - Only the windows that apply to every model of a login are read: Claude
+ *   Code's 5-hour and weekly windows, the two windows of Codex's general
+ *   limit, and Antigravity's buckets of the group that lists the review's
+ *   model. A window scoped to one Claude model, or another Codex limit, is
+ *   not read; running out of one is the fallback's to handle.
+ * - The request starts the provider's program found on PATH, never one in
+ *   the working directory, in the directory and environment of the sign-in
+ *   probe, so both read the same login.
  */
 
 export const LOW_ALLOWANCE = 'low-allowance';
@@ -34,10 +41,14 @@ const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const leftOfUsed = (used) => (finite(used) && used >= 0 ? Math.max(0, 100 - used) : null);
 // What is left from a fraction: only a fraction from 0 to 1 is a reading.
 const leftOfFraction = (fraction) => (finite(fraction) && fraction >= 0 && fraction <= 1 ? fraction * 100 : null);
-// Shown to a tenth, rounded down: a reading never rounds up to a floor it is under.
-const tenth = (value) => Math.floor(value * 10 + 1e-9) / 10;
-// A model identifier and a display name compared without case or punctuation.
-const token = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, '') : '');
+// A reading is taken to a tenth of a percent, rounded down, so it never
+// reaches a floor it is under. Twelve significant digits first: 0.29 as a
+// fraction is 28.999999999999996 percent in binary, and is 29.
+const tenth = (value) => Math.floor(Number((value * 10).toPrecision(12))) / 10;
+// A model identifier and a listed name as their words, without case or
+// punctuation: "gemini-4-neon" and "Gemini 4 Neon" are the same words;
+// "gemini-4neon" is not.
+const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
 // A name the provider's answer supplied, as one short printable word group.
 const clean = (text) => String(text ?? '')
   // eslint-disable-next-line no-control-regex
@@ -59,22 +70,34 @@ function resetTime(value, now) {
 function reading(windows) {
   const usable = windows.filter((entry) => entry.remainingPercent !== null);
   if (!usable.length) return null;
-  const lowest = usable.reduce((least, entry) => (entry.remainingPercent < least.remainingPercent ? entry : least));
-  const shown = ({ window, remainingPercent, resetAt }) => ({ window, remainingPercent: tenth(remainingPercent), resetAt });
-  return { ...shown(lowest), windows: usable.map(shown) };
+  const shown = usable.map(({ window, remainingPercent, resetAt }) => ({ window, remainingPercent: tenth(remainingPercent), resetAt }));
+  return { ...leastLeft(shown), windows: shown };
+}
+
+const leastLeft = (windows) => windows.reduce((least, entry) => (entry.remainingPercent < least.remainingPercent ? entry : least));
+
+/**
+ * A reading as of `now`: a window whose reported reset has passed has been
+ * refilled, and is not counted. Null when no window remains.
+ */
+export function currentAllowance(value, now = Date.now()) {
+  if (!isObject(value) || !Array.isArray(value.windows)) return null;
+  const live = value.windows.filter((entry) => isObject(entry) && finite(entry.remainingPercent)
+    && (entry.resetAt === null || entry.resetAt === undefined || Date.parse(entry.resetAt) > now));
+  return live.length ? { ...leastLeft(live), windows: live } : null;
 }
 
 const ANTIGRAVITY_WINDOWS = Object.freeze({ '5h': '5-hour', weekly: 'weekly' });
 
 /**
  * The model names a group's description lists ("Models within this group:
- * A, B"), each compared whole: a model is never matched by a longer or a
- * shorter name that contains it.
+ * A, B"), each compared whole, word for word: a model is never matched by a
+ * longer or a shorter name that contains it, nor by one whose words differ.
  */
 function groupModels(group) {
   const description = typeof group.description === 'string' ? group.description : '';
   const list = description.includes(':') ? description.slice(description.indexOf(':') + 1) : description;
-  return new Set(list.split(',').map(token).filter(Boolean));
+  return new Set(list.split(',').map(words).filter(Boolean));
 }
 
 /**
@@ -84,8 +107,9 @@ function groupModels(group) {
  */
 export function antigravityAllowance(status, { models = [], now = Date.now() } = {}) {
   const groups = status?.command?.data?.groups;
-  if (status?.status !== 'SUCCESS' || !Array.isArray(groups)) return null;
-  const wanted = models.map(token).filter(Boolean);
+  // Only the usage command's own answer: another SUCCESS answer is not one.
+  if (status?.status !== 'SUCCESS' || status.command?.name !== 'usage' || !Array.isArray(groups)) return null;
+  const wanted = models.map(words).filter(Boolean);
   const windows = [];
   for (const group of groups) {
     if (!isObject(group) || !Array.isArray(group.buckets)) continue;
@@ -104,28 +128,16 @@ export function antigravityAllowance(status, { models = [], now = Date.now() } =
 }
 
 /**
- * From Claude Code's `get_usage` answer: the 5-hour and weekly windows, and a
- * weekly window scoped to a model when one of the review's models is that one.
+ * From Claude Code's `get_usage` answer: the 5-hour and weekly windows, which
+ * apply to every model. A week scoped to one model is not read: its display
+ * name cannot be matched to a configured identifier or alias for certain.
  */
-export function claudeAllowance(response, { models = [], now = Date.now() } = {}) {
+export function claudeAllowance(response, { now = Date.now() } = {}) {
   const limits = response?.rate_limits;
   if (response?.rate_limits_available !== true || !isObject(limits)) return null;
-  const wanted = models.map(token).filter(Boolean);
   const windows = [];
-  const add = (window, entry, used = entry?.utilization) => {
-    if (!isObject(entry)) return;
-    windows.push({ window, remainingPercent: leftOfUsed(used), resetAt: resetTime(entry.resets_at, now) });
-  };
-  add('5-hour', limits.five_hour);
-  add('weekly', limits.seven_day);
-  for (const entry of Array.isArray(limits.limits) ? limits.limits : []) {
-    if (!isObject(entry) || entry.kind !== 'weekly_scoped') continue;
-    const name = entry.scope?.model?.display_name;
-    const scope = token(name);
-    if (scope && wanted.some((model) => model.includes(scope))) add(`weekly (${clean(name)})`, entry, entry.percent);
-  }
-  for (const scope of ['opus', 'sonnet']) {
-    if (wanted.some((model) => model.includes(scope))) add(`weekly (${scope})`, limits[`seven_day_${scope}`]);
+  for (const [window, entry] of [['5-hour', limits.five_hour], ['weekly', limits.seven_day]]) {
+    if (isObject(entry)) windows.push({ window, remainingPercent: leftOfUsed(entry.utilization), resetAt: resetTime(entry.resets_at, now) });
   }
   return reading(windows);
 }
@@ -155,7 +167,7 @@ export function allowanceFloor(config = {}) {
   return Number.isInteger(config?.allowanceFloorPercent) ? config.allowanceFloorPercent : LIMITS.allowanceFloorPercent;
 }
 
-/** The models a provider's roles can request, by provider: what a reading is matched against. */
+/** The models a provider's roles can request, by provider: what Antigravity's model groups are matched against. */
 export function allowanceModels(config = {}) {
   return Object.fromEntries(PROVIDERS.map((provider) => [provider, [...new Set(providerProfiles(provider, config).map((profile) => profile.model))]]));
 }
@@ -174,18 +186,20 @@ export function describeAllowance(value) {
  * The providers a review leaves out because their allowance is low. All of
  * them, or none: they are left out only when the providers that are not low
  * still give the review a provider other than the author's own family (any
- * provider, for an author that is none of them: a person, or an author label
- * that is no review provider), under `auto`; under `both` two providers must
- * remain as well. So a low provider is used rather than leave the author's
- * own family to review alone, or no provider at all, and an explicit
- * provider or subset is never left out. A provider left out is, for the
- * review's plan, a provider that is not available: the plan's own order of
- * preference then applies to those that remain.
+ * provider, for a person's change), under `auto`; under `both` two providers
+ * must remain as well. So a low provider is used rather than leave the
+ * author's own family to review alone, or no provider at all, and an
+ * explicit provider or subset is never left out. Only a change whose review
+ * is routed by the author's family is affected: for any other author label
+ * (one that is no review provider, whose reviewer the charter names) no
+ * provider is left out. A provider left out is, for the review's plan, a
+ * provider that is not available.
  */
 export function leaveOutLowAllowance(mode, selected = [], low = [], { author = null } = {}) {
   const out = selected.filter((provider) => low.includes(provider));
   const kept = selected.filter((provider) => !out.includes(provider));
-  const independent = kept.some((provider) => provider !== author);
+  const routedByFamily = PROVIDERS.includes(author) || author === 'human';
+  const independent = routedByFamily && kept.some((provider) => provider !== author);
   const allowed = mode === 'auto' ? independent : mode === 'both' ? independent && kept.length >= 2 : false;
   return out.length && allowed ? { selected: kept, leftOut: out } : { selected, leftOut: [] };
 }
@@ -194,14 +208,14 @@ export function leaveOutLowAllowance(mode, selected = [], low = [], { author = n
  * The record of a provider left out for its allowance, in the shape of a
  * provider hold so the review's evidence names it the same way. It is never
  * written to disk and holds nothing: the next review reads the allowance
- * again, so its `retryAfter` is only the reset the CLI reported, or null.
+ * again, so it has the reset the CLI reported (or null) and no retry time.
  */
 export function lowAllowanceRecord(value, floorPercent, { now = Date.now() } = {}) {
   return {
     reason: LOW_ALLOWANCE,
     since: new Date(now).toISOString(),
-    resetAt: value.resetAt,
-    retryAfter: value.resetAt,
+    resetAt: value.resetAt ?? null,
+    retryAfter: null,
     message: `${describeAllowance({ ...value, resetAt: null })}, below the ${floorPercent}% floor`,
   };
 }
@@ -222,11 +236,28 @@ export function subscriptionAllowance(subscriptions) {
   return { providers, accounts };
 }
 
+/**
+ * The readings as of one instant, taken once every probe has answered:
+ * `currentAllowance` of each, so a window that refilled while the probes ran
+ * decides nothing.
+ */
+export function currentReadings(readings, now = Date.now()) {
+  const fresh = (values) => Object.fromEntries(Object.entries(isObject(values) ? values : {})
+    .map(([key, value]) => [key, value ? currentAllowance(value, now) : null]));
+  return {
+    providers: fresh(readings?.providers),
+    accounts: Object.fromEntries(Object.entries(isObject(readings?.accounts) ? readings.accounts : {})
+      .map(([provider, byLabel]) => [provider, fresh(byLabel)])),
+  };
+}
+
 /** One line of a text result: what each provider had left, and who was left out. */
 export function formatAllowance(evidence) {
   const entries = Object.entries(isObject(evidence?.providers) ? evidence.providers : {});
   if (!entries.length) return '';
-  const amount = (entry) => `${entry.remainingPercent}% (${entry.window}${entry.resetAt ? `, resets ${entry.resetAt}` : ''})`;
+  const amount = (entry) => (typeof entry.remainingPercent === 'number'
+    ? `${entry.remainingPercent}% (${entry.window}${entry.resetAt ? `, resets ${entry.resetAt}` : ''})`
+    : 'not read');
   const parts = entries.map(([provider, entry]) => {
     const who = entry.account ? `${provider} account "${entry.account}"` : provider;
     const passedOver = (Array.isArray(entry.passedOver) ? entry.passedOver : [])
@@ -281,41 +312,52 @@ export function claudeUsageResponse(stdout) {
   return answer?.response?.subtype === 'success' && isObject(answer.response.response) ? answer.response.response : null;
 }
 
-/** Codex's answer to the rate-limit request among its output lines: its result, an error (null), or undefined while none came. */
+/** Codex's answer to the rate-limit request among its output lines: its result, null for an error (alone or beside a result), or undefined while none came. */
 export function codexRateLimitsAnswer(stdout) {
   const answer = jsonLines(stdout).find((message) => message.id === CODEX_REQUEST_ID && !('method' in message));
   if (!answer) return undefined;
-  return isObject(answer.result) ? answer.result : null;
+  return isObject(answer.result) && !('error' in answer) ? answer.result : null;
+}
+
+/**
+ * A provider's program as an allowance request starts it: its absolute path
+ * on PATH, never a file in `cwd` (Windows looks in the working directory
+ * first, and that directory is a checkout), or null when PATH has none. An
+ * injected runner (tests) is given the bare name.
+ */
+export async function allowanceProgram(provider, { run = runProcess, env = process.env, cwd, resolve } = {}) {
+  const find = resolve ?? (run === runProcess ? resolveExecutable : async (name) => name);
+  return find(providerCommand(provider), { env, exclude: [cwd] });
 }
 
 /**
  * One provider's allowance as its own CLI reports it, under the login `env`
- * selects, or null when it cannot be read. `usageStatus` is an `agy usage
- * --json` answer already at hand (the sign-in probe's). Only a process tree
- * whose cleanup could not be verified is raised, as for any provider process.
+ * selects, or null when it cannot be read. `cwd` is the directory the
+ * sign-in probe ran in. `usageStatus` is an `agy usage --json` answer already
+ * at hand (the sign-in probe's). Only a process tree whose cleanup could not
+ * be verified is raised, as for any provider process.
  */
 export async function readAllowance(provider, {
-  run = runProcess, env = process.env, models = [], usageStatus, now = Date.now(), cwd = os.tmpdir(),
+  run = runProcess, env = process.env, models = [], usageStatus, now = Date.now(), cwd, resolve,
 } = {}) {
   const bounds = {
     cwd, timeoutMs: LIMITS.allowanceProbeTimeoutMs, maxOutputBytes: LIMITS.allowanceProbeOutputBytes, allowFailure: true,
   };
   try {
+    if (provider === 'antigravity' && usageStatus !== undefined) return antigravityAllowance(usageStatus, { models, now });
+    if (!PROVIDERS.includes(provider)) return null;
+    const program = await allowanceProgram(provider, { run, env, cwd, resolve });
+    if (!program) return null;
     if (provider === 'antigravity') {
-      let status = usageStatus;
-      if (status === undefined) {
-        const result = await run(providerCommand(provider), ['usage', '--json'], { ...bounds, env: antigravityEnvironment(env) });
-        if (result.code !== 0) return null;
-        status = JSON.parse(result.stdout);
-      }
-      return antigravityAllowance(status, { models, now });
+      const result = await run(program, ['usage', '--json'], { ...bounds, env: antigravityEnvironment(env) });
+      return result.code === 0 ? antigravityAllowance(JSON.parse(result.stdout), { models, now }) : null;
     }
     if (provider === 'claude') {
-      const result = await run(providerCommand(provider), [...CLAUDE_USAGE_ARGS], { ...bounds, env, input: CLAUDE_USAGE_INPUT });
-      return result.code === 0 ? claudeAllowance(claudeUsageResponse(result.stdout), { models, now }) : null;
+      const result = await run(program, [...CLAUDE_USAGE_ARGS], { ...bounds, env, input: CLAUDE_USAGE_INPUT });
+      return result.code === 0 ? claudeAllowance(claudeUsageResponse(result.stdout), { now }) : null;
     }
     if (provider === 'codex') {
-      const result = await run(providerCommand(provider), [...CODEX_USAGE_ARGS], {
+      const result = await run(program, [...CODEX_USAGE_ARGS], {
         ...bounds,
         env,
         input: CODEX_USAGE_INPUT,

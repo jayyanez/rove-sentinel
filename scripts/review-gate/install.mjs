@@ -1131,16 +1131,17 @@ export async function accountsStatus(context, { accountsFile, run = runProcess, 
  * provider that is not installed, whose login a review would not accept
  * (signed out, an API key), or that gives no answer is null.
  */
-export async function providerAllowances(providers, { repoRoot, config = {}, run = runProcess, env = process.env } = {}) {
+export async function providerAllowances(providers, { repoRoot, config = {}, run = runProcess, env = process.env, resolve } = {}) {
   const models = allowanceModels(config);
-  const readings = await settleEvery(providers.map((provider) => signedInAllowance(provider, { run, repoRoot, env, models: models[provider] })));
+  const readings = await settleEvery(providers.map((provider) => signedInAllowance(provider, { run, repoRoot, env, models: models[provider], resolve })));
   return Object.fromEntries(providers.map((provider, index) => [provider, readings[index]]));
 }
 
 export async function gateStatus(
   // `allowance`: also ask each provider's CLI what is left of its allowance
-  // (the `status` command does; a caller that only needs the watcher's state
-  // starts no provider process for it).
+  // (`status --allowance`). Without it no provider process is started for a
+  // reading, so the watcher's state is reported whatever those would do: an
+  // automatic update checks an engine's health through `status`.
   { repoRoot = process.cwd(), accountsFile, allowance = false } = {},
   {
     createContext = createGateContext,

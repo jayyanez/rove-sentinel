@@ -2,7 +2,8 @@ import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, proc
 import { PROVIDERS, formatProviderMode, isExplicitProviderSubset, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
-import { readAllowance } from './allowance.mjs';
+import { allowanceProgram, readAllowance } from './allowance.mjs';
+import { LIMITS } from './constants.mjs';
 
 /** The providers a requirement asks for, less any a restart dropped. */
 function wantedProviders(mode, exclude = []) {
@@ -33,10 +34,11 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
  * Why a provider's sign-in does not satisfy subscription authentication, or
  * null. Only the CLI's own status command runs; no credential is read.
  * `seen`, when given, receives Antigravity's usage answer (`usageStatus`):
- * its sign-in probe is the command that also reports the allowance.
+ * its sign-in probe is the command that also reports the allowance, when the
+ * answer is within the bound of an allowance read. `command` is the program
+ * to start instead of the provider's bare name.
  */
-async function authError(provider, { run, repoRoot, env, seen = null }) {
-  const command = providerCommand(provider);
+async function authError(provider, { run, repoRoot, env, seen = null, command = providerCommand(provider) }) {
   const args = provider === 'claude'
     ? ['auth', 'status']
     : provider === 'antigravity'
@@ -84,7 +86,8 @@ async function authError(provider, { run, repoRoot, env, seen = null }) {
     if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
       return 'Antigravity CLI usage status returned an unexpected shape.';
     }
-    if (seen) seen.usageStatus = status;
+    // A larger answer is still a sign-in, never an allowance reading.
+    if (seen) seen.usageStatus = Buffer.byteLength(auth.stdout, 'utf8') <= LIMITS.allowanceProbeOutputBytes ? status : null;
     return null;
   }
   if (auth.code !== 0) return `${provider} authentication check failed.`;
@@ -106,18 +109,21 @@ async function authError(provider, { run, repoRoot, env, seen = null }) {
 /**
  * What a provider's inherited login has left of its allowance, or null: no
  * reading is given for a login that does not satisfy subscription
- * authentication, exactly as a review would not use it.
+ * authentication, exactly as a review would not use it. Both the sign-in
+ * check and the read start the provider's program found on PATH, never one
+ * in `repoRoot`, with the same directory and environment.
  */
-export async function signedInAllowance(provider, { run = runProcess, repoRoot, env = process.env, models = [] } = {}) {
+export async function signedInAllowance(provider, { run = runProcess, repoRoot, env = process.env, models = [], resolve } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const seen = {};
   try {
-    if (await authError(provider, { run, repoRoot, env: safeEnv, seen })) return null;
+    const command = await allowanceProgram(provider, { run, env: provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv, cwd: repoRoot, resolve });
+    if (!command || await authError(provider, { run, repoRoot, env: safeEnv, seen, command })) return null;
   } catch (error) {
     if (processTreeCleanupFailureCode(error)) throw error;
     return null;
   }
-  return readAllowance(provider, { run, env: safeEnv, models, usageStatus: seen.usageStatus });
+  return readAllowance(provider, { run, env: safeEnv, cwd: repoRoot, models, usageStatus: seen.usageStatus, resolve });
 }
 
 /**
@@ -159,7 +165,12 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
       return {
         label: account.label,
         signedIn: true,
-        ...(allowance ? { allowance: await readAllowance(provider, { run, env: accountEnv, models: allowance.models?.[provider] ?? [] }) } : {}),
+        // In the directory and environment of the sign-in probe above.
+        ...(allowance ? {
+          allowance: await readAllowance(provider, {
+            run, env: accountEnv, cwd: repoRoot, models: allowance.models?.[provider] ?? [], resolve: allowance.resolve,
+          }),
+        } : {}),
       };
     }));
   }));
@@ -179,7 +190,7 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
  * available provider without accounts, and each signed-in account, carries
  * the `allowance` its CLI reported, or null (allowance.mjs); `accounts:
  * false` in it leaves the accounts unread, for a caller that reads them
- * itself. Detection only gathers the readings: what a review does with them
+ * itself, and `resolve` replaces how a provider's program is found. Detection only gathers the readings: what a review does with them
  * is the caller's.
  */
 export async function detectSubscriptions(repoRoot, {
@@ -213,8 +224,10 @@ export async function detectSubscriptions(repoRoot, {
         const error = await authError(provider, { run, repoRoot, env: safeEnv, seen });
         if (error) throw new Error(error);
         if (allowance) {
+          // In the directory and environment of the sign-in probe above.
           reading = await readAllowance(provider, {
-            run, env: safeEnv, models: allowance.models?.[provider] ?? [], usageStatus: seen.usageStatus,
+            run, env: safeEnv, cwd: repoRoot, models: allowance.models?.[provider] ?? [], usageStatus: seen.usageStatus,
+            resolve: allowance.resolve,
           });
         }
       }

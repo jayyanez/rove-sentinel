@@ -136,16 +136,19 @@ fallback; an explicit requirement never falls back, and neither does a
 safety stop. See [models](models.md#provider-failures-usage-limits-and-fallback).
 When the user declared several [accounts](models.md#accounts) of a provider,
 each provider reviews under one of them, never the author's own while another
-is usable; a failing account is held and the review restarts with the
-provider's next account before the provider is dropped.
-From 1.24.0 the review also asks each signed-in provider's own CLI, and each
-account's, how much of its usage windows is left, before any reviewer starts.
-An account below the project's floor is passed over. Under `auto` a provider
-below it is left out while a provider other than the author's own family
-remains; under `both`, while two providers remain as well. A restart after a
-provider failed applies the same rule to the providers that remain, those
+is usable and, from 1.24.0, not below the allowance floor; a failing account
+is held and the review restarts with the provider's next account before the
+provider is dropped.
+From 1.24.0 the review also asks the own CLI of each provider it may use, and
+of each account it may use, how much of its usage windows is left, before any
+reviewer starts. An account below the project's floor is passed over. For a
+change routed by its author's family, a provider below the floor is left out
+under `auto` while a provider other than the author's own family remains,
+and under `both` while two providers remain as well. A restart after a
+provider failed detects and reads again, and applies the same rule, those
 left out for their allowance included. A reading never refuses or fails a
-review, and with none the choice is what it was. See
+review, and with none the choice is what it was; only a probe whose process
+tree could not be verifiably cleaned up stops the review. See
 [allowance preflight](models.md#allowance-preflight).
 
 Author-family routing adapts to which providers are installed and authenticated

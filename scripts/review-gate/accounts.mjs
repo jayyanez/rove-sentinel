@@ -385,7 +385,13 @@ export function formatAccounts(result) {
   }
   for (const [provider, account] of Object.entries(selection ?? {})) {
     if (account.authorOwn === true) {
-      lines.push(`Author's account: ${provider} reviewed under the author's own account "${account.label}"; no other ${provider} account was usable.`);
+      // An account passed over for its allowance was usable, and is named
+      // with what it had left in the allowance line (1.24.0).
+      const passedOver = isObject(result?.allowance?.providers) && Object.hasOwn(result.allowance.providers, provider)
+        && Array.isArray(result.allowance.providers[provider]?.passedOver) && result.allowance.providers[provider].passedOver.length > 0;
+      lines.push(`Author's account: ${provider} reviewed under the author's own account "${account.label}"; ${passedOver
+        ? `every other ${provider} account that could review was below the allowance floor`
+        : `no other ${provider} account was usable`}.`);
     }
   }
   return lines;
