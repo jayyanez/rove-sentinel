@@ -1,5 +1,58 @@
 # Changelog
 
+## 1.24.0 — Allowance preflight: a provider or account about to run out is passed over first
+
+Until now a provider that ran out of its subscription's allowance was found out only when its
+process failed: the round was discarded and the review restarted from scratch without it, once
+per provider and once per review account. A review now asks each provider's own CLI how much is
+left before any reviewer starts, and chooses accordingly.
+
+As in every release that increments the engine version, upgrading refreshes the installed policy
+snapshot digest, so a branch's next review after the update is a new lineage.
+
+- **What is read, and how.** For each signed-in provider, and each signed-in
+  [review account](docs/models.md#accounts): `agy usage --json` (the command that is already
+  Antigravity's sign-in probe, so it runs once), one usage request to a `claude -p` session with
+  no prompt, and one rate-limit request to `codex app-server`. No model is called, no allowance
+  is spent, no credential is read and Sentinel calls no provider endpoint itself. A reading is
+  the usage window with the least left among those that apply to the review's models. The
+  Claude Code and Codex requests are experimental at their providers: an answer that cannot be
+  read, an error, a time limit or a missing CLI is no reading, and a provider without a reading
+  is chosen exactly as before.
+- **`allowanceFloorPercent`** (new optional key of `.rove-sentinel.json`; 10 by default, a whole
+  number from 0 to 90, 0 to turn the choice off). A reading below it is low.
+- **A low provider is left out from the start under `auto`**, and under `both` while two
+  providers remain, when the providers that are not low still give the review one other than the
+  author's own family. A Claude-authored change whose Antigravity allowance is low is reviewed
+  with Codex without a round being spent on Antigravity. A low provider still reviews rather
+  than leave the author's family to review its own change alone, and it is brought back when the
+  provider that replaced it fails. An explicit provider or subset never changes provider.
+- **A low review account is passed over.** Accounts are ranked by what their CLI says is left
+  (most first, then least recently used); one below the floor ranks after every account that is
+  not, the author's own included, and before one held for a failure. When every account of a
+  provider is low, the provider is low.
+- **Never a refusal, never a hold.** A reading only reorders accounts or leaves a provider out;
+  it never refuses or fails a review, and when every provider is low the review goes on with
+  them. Nothing is written to the provider or account holds: the next review asks again.
+  `gate --force` reads the allowance as it is now. A provider above the floor can still run out
+  during a round, and the usage-limit fallback then restarts the review as before.
+- **Evidence.** Progress names what was passed over and what it had left. Reports,
+  attestations and text results carry `allowance` (the floor, and per provider what was left,
+  in which window, its reset, the account's label and `leftOut`). A provider left out at the
+  start is a `providerFallback` with the new `reason: "low-allowance"` and `restarted: false`;
+  when providers were left out for different reasons, `reasons` names each. The GitHub comment
+  says a provider was left out for its allowance, never an amount or an account.
+- **`status` and `doctor`.** `status` shows the floor and each provider's reading under
+  `allowance`, and each account's in `accounts`; `doctor` shows `allowanceFloorPercent`, each
+  selected provider's reading in `providers.availability`, and each account's in `accounts`.
+  Both take a few seconds longer for it.
+- **Process runner.** `runProcess` can keep a process's standard input open until its output is
+  accepted (`endInputWhen`), for a server that stops at the end of its input before it answers;
+  the time limit and the process-tree cleanup are unchanged.
+
+The research, the bounds and the acceptance criteria are in the
+[plan](docs/plans/allowance-preflight.md).
+
 ## 1.23.0 — Temporary branch-scoped provider, model, and effort overrides
 
 Adds temporary CLI overrides (`--provider`, `--model`, and `--effort`) on `rove-sentinel gate`

@@ -434,7 +434,7 @@ async function main() {
     return;
   }
   if (command === 'status') {
-    const result = await gateStatus({ repoRoot, accountsFile: options.accounts });
+    const result = await gateStatus({ repoRoot, accountsFile: options.accounts, allowance: true });
     result.updates = await checkForUpdates({ enabled: options['update-check'] !== false
       && process.env.ROVE_SENTINEL_UPDATE_CHECK !== '0' });
     result.engine = await updateInformation((await createGateContext(repoRoot)).paths);

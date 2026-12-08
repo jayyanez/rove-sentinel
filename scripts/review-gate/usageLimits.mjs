@@ -423,9 +423,19 @@ export function heldProviders(mode, candidates, holds = {}) {
   return free.length ? [...limited, ...failed] : limited;
 }
 
-/** One line naming the provider a review left out, and why. */
+/**
+ * One line naming the provider a review left out, and why: its usage limit,
+ * a failure after its retry, or (1.24.0) an allowance below the floor, which
+ * its CLI reported before the review started. `reasons` names each
+ * provider's own when they differ.
+ */
 export function formatProviderFallback(fallback) {
   if (!fallback?.dropped?.length) return '';
-  const why = fallback.reason === 'provider-failure' ? 'it failed and its retry failed' : 'its usage limit';
-  return `Provider fallback: ${fallback.dropped.join(' and ')} left out after ${why} (retry after ${fallback.retryAfter ?? fallback.resetAt ?? 'unknown'}); ${fallback.restarted ? 'the review restarted from scratch without it' : 'the review was planned without it'}.`;
+  const cause = (reason) => (reason === 'provider-failure' ? 'after it failed and its retry failed'
+    : reason === 'low-allowance' ? 'with its allowance below the floor' : 'after its usage limit');
+  const reasons = fallback.reasons && typeof fallback.reasons === 'object' ? fallback.reasons : null;
+  const who = reasons
+    ? fallback.dropped.map((provider) => `${provider} left out ${cause(Object.hasOwn(reasons, provider) ? reasons[provider] : fallback.reason)}`).join(', ')
+    : `${fallback.dropped.join(' and ')} left out ${cause(fallback.reason)}`;
+  return `Provider fallback: ${who} (retry after ${fallback.retryAfter ?? fallback.resetAt ?? 'unknown'}); ${fallback.restarted ? 'the review restarted from scratch without it' : 'the review was planned without it'}.`;
 }

@@ -1,4 +1,4 @@
-export const GATE_VERSION = '1.23.0';
+export const GATE_VERSION = '1.24.0';
 export const CHARTER_VERSION = '1.9.0';
 export const COMMENT_MARKER = '<!-- rove-shared-review-gate -->';
 export const TASK_PREFIX = 'Rove-Shared-Review-Gate';
@@ -124,6 +124,15 @@ export const LIMITS = Object.freeze({
   // Review accounts a user may declare per provider in the accounts file;
   // each bounds the account restarts of one review (one per account).
   maxAccountsPerProvider: 8,
+  // Allowance preflight (1.24.0): a provider, or one of its review accounts,
+  // with less than this share of a usage window left is passed over while
+  // another one is usable. A project sets its own with
+  // `allowanceFloorPercent`; 0 turns the preflight's choice off.
+  allowanceFloorPercent: 10,
+  // One allowance read: a local request to the provider's own CLI, no model
+  // call. Its answer is a few kilobytes.
+  allowanceProbeTimeoutMs: 30 * 1000,
+  allowanceProbeOutputBytes: 512 * 1024,
   // How much of a reviewer's own summary an incomplete-review error keeps.
   incompleteSummaryChars: 400,
   shardMaxCandidates: 8,

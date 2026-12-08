@@ -1,7 +1,7 @@
 import { GATE_VERSION, LIMITS, PROVIDER_PROFILE } from './constants.mjs';
 import { ANTIGRAVITY_MIN_CLIENT, CODEX_MODEL_CLIENTS } from './modelSettings.mjs';
 
-// What this engine version accepts and where it stops (1.23.0), from the
+// What this engine version accepts and where it stops (1.24.0), from the
 // limits it enforces, so an agent in a consuming project can ask the
 // installed engine (`rove-sentinel limits`) instead of carrying a rule it
 // learned from an earlier version. Every release reviews this file: the
@@ -111,9 +111,14 @@ export function sentinelLimits() {
         text: 'Every blocked state (a paused or stopped watcher, a stale lock, an interrupted or failed update, a full store) either fixes itself when that is provably safe, or ends its message with: Run: npx --no-install rove-sentinel repair. repair verifies each state, acts when the checks pass, and otherwise prints the processes or records that stopped it and the next command. It lifts only a pause recorded as a failed cleanup\'s or an update\'s, never one a person set or may have set (one typed while repair runs is the exception the 1.20.2 changelog names). It stops review processes only with --stop-orphans, and only those it can trace to this repository\'s reviews (a process naming a review directory without an owner record is listed, never stopped); rolling back an interrupted activation stops and restarts the watcher, as an activation does. A repair that stops with an error before it can report still ends with a Next line: the bootstrap line of the troubleshooting guide, which runs the repair of a verified release; when that repair stops too, it says to stop and report.',
       },
       {
+        id: 'allowance-preflight',
+        limit: `${LIMITS.allowanceFloorPercent}% floor by default`,
+        text: `Before a review starts, Sentinel asks each signed-in provider's own CLI how much of its subscription's usage windows is left (agy usage --json, Claude Code's usage request, Codex's app-server rate-limit request): no model call, no credential read, one bounded request per provider or review account. An account with less than allowanceFloorPercent (${LIMITS.allowanceFloorPercent} by default, 0 to 90, 0 to turn the choice off) of a window left is passed over while another account is usable; under auto or both a provider below it is left out while a provider other than the author's own family remains, and the review says so (providerFallback with reason low-allowance, and allowance in the report). A reading never refuses or fails a review, nothing is held, and a provider whose CLI gives no reading is chosen as before; the Claude Code and Codex requests are experimental at their providers. A provider above the floor can still run out during a round: the usage-limit fallback then restarts the review.`,
+      },
+      {
         id: 'review-accounts',
         limit: `${LIMITS.maxAccountsPerProvider} accounts per provider`,
-        text: `A user may declare up to ${LIMITS.maxAccountsPerProvider} accounts of each CLI (a CLAUDE_CONFIG_DIR or CODEX_HOME folder and a label) in a per-user accounts file, never in the repository. Reviewers avoid the author's own account while another is usable, and rotate through the rest. An account that fails or reports its usage limit is held, as a provider would be, and the review restarts from scratch with the provider's next account, under any provider requirement: one restart per failing account, plus the one provider restart under auto. Only labels reach reports.`,
+        text: `A user may declare up to ${LIMITS.maxAccountsPerProvider} accounts of each CLI (a CLAUDE_CONFIG_DIR or CODEX_HOME folder and a label) in a per-user accounts file, never in the repository. Reviewers avoid the author's own account while another is usable, and among the rest choose the one its CLI says has the most left, then the least recently used. An account that fails or reports its usage limit is held, as a provider would be, and the review restarts from scratch with the provider's next account, under any provider requirement: one restart per failing account, plus the one provider restart under auto. Only labels reach reports.`,
       },
       {
         id: 'codex-client',
@@ -186,6 +191,11 @@ export function sentinelLimits() {
         rule: 'Run install from an elevated shell on Windows',
         unnecessarySince: '1.16.1',
         why: 'The watcher\'s task names its own user, so a limited token may create and replace it. A task already registered from an elevated shell stays an administrator\'s.',
+      },
+      {
+        rule: 'Check a provider\'s remaining allowance by hand, and pass gate --provider to steer a review away from a provider or account that is about to run out',
+        unnecessarySince: '1.24.0',
+        why: 'Each review reads what every signed-in provider and review account has left from its own CLI and passes over one below allowanceFloorPercent while another is usable; status and doctor show the readings.',
       },
       {
         rule: 'Edit .rove-sentinel.json and reinstall policy just to review one PR with a different provider or model',

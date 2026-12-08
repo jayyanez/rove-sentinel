@@ -2,6 +2,7 @@ import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, proc
 import { PROVIDERS, formatProviderMode, isExplicitProviderSubset, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
+import { readAllowance } from './allowance.mjs';
 
 /** The providers a requirement asks for, less any a restart dropped. */
 function wantedProviders(mode, exclude = []) {
@@ -31,8 +32,10 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
 /**
  * Why a provider's sign-in does not satisfy subscription authentication, or
  * null. Only the CLI's own status command runs; no credential is read.
+ * `seen`, when given, receives Antigravity's usage answer (`usageStatus`):
+ * its sign-in probe is the command that also reports the allowance.
  */
-async function authError(provider, { run, repoRoot, env }) {
+async function authError(provider, { run, repoRoot, env, seen = null }) {
   const command = providerCommand(provider);
   const args = provider === 'claude'
     ? ['auth', 'status']
@@ -81,6 +84,7 @@ async function authError(provider, { run, repoRoot, env }) {
     if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
       return 'Antigravity CLI usage status returned an unexpected shape.';
     }
+    if (seen) seen.usageStatus = status;
     return null;
   }
   if (auth.code !== 0) return `${provider} authentication check failed.`;
@@ -114,8 +118,11 @@ export async function settleEvery(promises) {
 /**
  * Each configured account's sign-in, by provider and label, probed with only
  * that account's variable set: `{ claude: [{ label, signedIn, error? }] }`.
+ * With `allowance` (`{ models }`, the review's models by provider), a
+ * signed-in account also carries `allowance`: its reading, or null when its
+ * CLI gave none (allowance.mjs).
  */
-export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env } = {}) {
+export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env, allowance = null } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const result = {};
   await settleEvery(Object.entries(accounts ?? {}).map(async ([provider, list]) => {
@@ -124,13 +131,19 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
       // login: the account is not counted as signed in.
       let error = accountOverrideRefusal(provider, safeEnv);
       if (error) return { label: account.label, signedIn: false, error };
+      const accountEnv = { ...safeEnv, [ACCOUNT_VARIABLES[provider]]: account.folder };
       try {
-        error = await authError(provider, { run, repoRoot, env: { ...safeEnv, [ACCOUNT_VARIABLES[provider]]: account.folder } });
+        error = await authError(provider, { run, repoRoot, env: accountEnv });
       } catch (failure) {
         if (processTreeCleanupFailureCode(failure)) throw failure;
         error = `${provider} authentication check could not run.`;
       }
-      return { label: account.label, signedIn: !error, ...(error ? { error } : {}) };
+      if (error) return { label: account.label, signedIn: false, error };
+      return {
+        label: account.label,
+        signedIn: true,
+        ...(allowance ? { allowance: await readAllowance(provider, { run, env: accountEnv, models: allowance.models?.[provider] ?? [] }) } : {}),
+      };
     }));
   }));
   return result;
@@ -145,10 +158,13 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
  * are the review accounts to probe, by provider (docs/plans/review-accounts.md):
  * such a provider is available when one of them is signed in, and the result
  * lists each one's sign-in by label. A provider without accounts is probed
- * with the inherited login, as before.
+ * with the inherited login, as before. With `allowance` (`{ models }`), each
+ * available provider without accounts, and each signed-in account, carries
+ * the `allowance` its CLI reported, or null (allowance.mjs). Detection only
+ * gathers the readings: what a review does with them is the caller's.
  */
 export async function detectSubscriptions(repoRoot, {
-  mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null,
+  mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null, allowance = null,
 } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const wanted = wantedProviders(mode, exclude);
@@ -158,23 +174,31 @@ export async function detectSubscriptions(repoRoot, {
   const availability = {};
   const accountStatus = {};
   const probe = async (provider) => {
+    // Set only for a provider without accounts, when allowances are read.
+    let reading;
     try {
       const probeEnv = provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv;
       const version = await run(providerCommand(provider), ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);
       const list = accounts?.[provider];
       if (list?.length) {
-        const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, { run, env: safeEnv }))[provider];
+        const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, { run, env: safeEnv, allowance }))[provider];
         accountStatus[provider] = status;
         if (!status.some((account) => account.signedIn)) {
           throw new Error(`No configured ${provider} account is signed in through its subscription: ${status.map((account) => `${account.label}: ${account.error}`).join(' ')}`);
         }
       } else {
-        const error = await authError(provider, { run, repoRoot, env: safeEnv });
+        const seen = {};
+        const error = await authError(provider, { run, repoRoot, env: safeEnv, seen });
         if (error) throw new Error(error);
+        if (allowance) {
+          reading = await readAllowance(provider, {
+            run, env: safeEnv, models: allowance.models?.[provider] ?? [], usageStatus: seen.usageStatus,
+          });
+        }
       }
       const versionText = `${version.stdout || version.stderr || ''}`.trim().split(/\r?\n/)[0];
-      availability[provider] = { available: true, version: versionText };
+      availability[provider] = { available: true, version: versionText, ...(reading !== undefined ? { allowance: reading } : {}) };
     } catch (error) {
       // An optional provider is not allowed to hide an unverified process tree.
       if (processTreeCleanupFailureCode(error)) throw error;

@@ -8,6 +8,7 @@ import { LIMITS } from './constants.mjs';
 import { atomicWriteJson, readJson, removeStoredJson, stateRootFor } from './storage.mjs';
 import { subscriptionEnvironment } from './process.mjs';
 import { providerHoldRecord, strongerHold, validHoldRecord } from './usageLimits.mjs';
+import { isLowAllowance } from './allowance.mjs';
 
 /**
  * Review accounts: several logins of the same provider CLI, declared by the
@@ -307,22 +308,38 @@ export async function markAccountsUsed(paths, accounts, { now = Date.now() } = {
  * (`signedIn`, when probed), and one held for its usage limit. Ranked: free
  * accounts other than the author's, then the author's own (the owner's last
  * resort), then accounts held for a failure; within a rank the least
- * recently used, then the file's order. No CLI documents a supported way to
- * read a subscription's remaining allowance, so the rotation is Sentinel's
- * own record.
+ * recently used, then the file's order.
+ *
+ * With `allowance` (1.24.0: each label's reading from its CLI, allowance.mjs)
+ * an account below `floorPercent` ranks after every account that is not, the
+ * author's own included, and before those held for a failure; within a rank
+ * the account with the most left goes first, one without a reading after
+ * those with one, and the least recently used breaks a tie. Without readings
+ * the order is the rotation alone, as before.
  */
 export function rankAccounts(list = [], {
-  holds = {}, lastUsed = {}, authorKey = null, excluded = [], signedIn = null,
+  holds = {}, lastUsed = {}, authorKey = null, excluded = [], signedIn = null, allowance = {}, floorPercent = 0,
 } = {}) {
   const usable = list.filter((account) => !excluded.includes(account.label)
     && (!signedIn || signedIn.includes(account.label))
     && own(holds, account.label)?.reason !== 'usage-limit');
-  const rank = (account) => (own(holds, account.label) ? 2 : 0) + (authorKey !== null && account.key === authorKey ? 1 : 0);
+  const reading = (account) => own(allowance, account.label) ?? null;
+  const low = (account) => isLowAllowance(reading(account), floorPercent);
+  const rank = (account) => (own(holds, account.label) ? 4 : 0) + (low(account) ? 2 : 0)
+    + (authorKey !== null && account.key === authorKey ? 1 : 0);
+  // Whole percents: a fraction of a percent never reorders the rotation.
+  const left = (account) => (reading(account) ? Math.round(reading(account).remainingPercent) : -1);
   const used = (account) => Date.parse(own(lastUsed, account.label) ?? '') || 0;
   return usable
     .map((account, index) => ({ account, index }))
-    .sort((a, b) => rank(a.account) - rank(b.account) || used(a.account) - used(b.account) || a.index - b.index)
-    .map(({ account }) => ({ ...account, authorOwn: authorKey !== null && account.key === authorKey, held: own(holds, account.label) ?? null }));
+    .sort((a, b) => rank(a.account) - rank(b.account) || left(b.account) - left(a.account)
+      || used(a.account) - used(b.account) || a.index - b.index)
+    .map(({ account }) => ({
+      ...account,
+      authorOwn: authorKey !== null && account.key === authorKey,
+      held: own(holds, account.label) ?? null,
+      ...(reading(account) ? { allowance: reading(account), lowAllowance: low(account) } : {}),
+    }));
 }
 
 /**

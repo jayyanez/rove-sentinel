@@ -159,6 +159,29 @@ describe('choosing an account', () => {
     expect(rankAccounts(list, { excluded: ['personal'], signedIn: ['personal', 'spare'] }).map((account: { label: string }) => account.label)).toEqual(['spare']);
   });
 
+  it('ranks by the allowance each account has left, when its CLI reported one (1.24.0)', () => {
+    const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: null, windows: [] });
+    const labels = (ranked: Array<{ label: string }>) => ranked.map((account) => account.label);
+    const lastUsed = { personal: new Date(Date.now() - 9000).toISOString(), team: new Date(Date.now() - 5000).toISOString(), spare: new Date(Date.now() - 1000).toISOString() };
+    // The most left first, whatever the rotation says; a whole percent decides, never a fraction.
+    expect(labels(rankAccounts(list, { lastUsed, allowance: { personal: left(30), team: left(71), spare: left(73) }, floorPercent: 10 }))).toEqual(['spare', 'team', 'personal']);
+    expect(labels(rankAccounts(list, { lastUsed, allowance: { personal: left(70.6), team: left(71.4), spare: left(12) }, floorPercent: 10 }))).toEqual(['personal', 'team', 'spare']);
+    // One without a reading goes after those with one, and before a low one.
+    expect(labels(rankAccounts(list, { lastUsed, allowance: { team: left(40), spare: left(3) }, floorPercent: 10 }))).toEqual(['team', 'personal', 'spare']);
+    // A low account is the last resort: after the author's own, before a failure hold; a usage limit is still never chosen.
+    const ranked = rankAccounts(list, { allowance: { personal: left(50), team: left(0), spare: left(99) }, floorPercent: 10, authorKey: keyOf('personal'), holds: { spare: hold('provider-failure') } });
+    expect(ranked.map((account: { label: string; lowAllowance?: boolean; authorOwn: boolean }) => [account.label, account.lowAllowance, account.authorOwn]))
+      .toEqual([['personal', false, true], ['team', true, false], ['spare', false, false]]);
+    expect(ranked[1].allowance).toEqual(left(0));
+    expect(labels(rankAccounts(list, { allowance: { team: left(0) }, floorPercent: 10, holds: { team: hold('usage-limit') } }))).toEqual(['personal', 'spare']);
+    // A floor of 0 marks nothing low; without readings the order is the rotation alone.
+    expect(rankAccounts(list, { allowance: { team: left(0) }, floorPercent: 0 }).every((account: { lowAllowance?: boolean }) => !account.lowAllowance)).toBe(true);
+    expect(labels(rankAccounts(list, { lastUsed, floorPercent: 10 }))).toEqual(['personal', 'team', 'spare']);
+    expect(rankAccounts(list, { lastUsed })[0]).not.toHaveProperty('allowance');
+    // A label is never read as an inherited property.
+    expect(rankAccounts([{ label: 'constructor', folder: 'x', key: 'k' }], { allowance: {}, floorPercent: 10 })[0]).not.toHaveProperty('allowance');
+  });
+
   it('holds the provider only when every account it may still use is held', () => {
     expect(accountsProviderHold('claude', list, { personal: hold('usage-limit'), team: hold('usage-limit') })).toBeNull();
     const limited = accountsProviderHold('claude', list, { personal: hold('usage-limit'), team: hold('usage-limit') }, { excluded: ['spare'] });
@@ -607,6 +630,89 @@ describe('gate review of the review accounts (ce97208)', () => {
     }
   });
 
+  it('passes over an account below the allowance floor, from the start (1.24.0)', async () => {
+    const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: new Date(Date.now() + 86_400_000).toISOString(), windows: [] });
+    // The rotation alone would choose "personal": it is first in the file.
+    const rotation = await review({ accounts: configured(['personal', 'team', 'spare']), shardReviewer: async (call: Call) => reviewed(call) });
+    expect((await rotation.run()).accounts.claude.label).toBe('personal');
+
+    const chosen = await review({
+      accounts: configured(['personal', 'team', 'spare']),
+      allowance: { accounts: { claude: { personal: left(0), team: left(71), spare: left(73) } }, providers: { codex: left(96) } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    const result = await chosen.run();
+    expect(result.status).toBe('pass');
+    expect(result.accounts.claude).toMatchObject({ label: 'spare' });
+    expect(chosen.calls.filter((call) => call.provider === 'claude').every((call) => call.account === 'spare')).toBe(true);
+    expect(result.allowance).toEqual({
+      floorPercent: 10,
+      providers: {
+        claude: { account: 'spare', remainingPercent: 73, window: 'weekly', resetAt: expect.any(String) },
+        codex: { remainingPercent: 96, window: 'weekly', resetAt: expect.any(String) },
+      },
+    });
+    expect(chosen.progress).toContain('claude account "personal" below the 10% allowance floor; this review uses "spare".');
+    expect(formatGateResult(result)).toContain('Allowance left (floor 10%): claude account "spare" 73% (weekly); codex 96% (weekly).');
+    // No account is named in the pull request comment, and none is held.
+    expect(renderGateComment(result)).not.toMatch(/spare|personal|73%/);
+    expect((await readAccountState(chosen.paths)).holds).toEqual({ claude: {}, codex: {} });
+    expectNoFolders(JSON.stringify(result));
+  });
+
+  it("uses the author's own account before one below the floor, and a low one only when no other is left", async () => {
+    const left = (remainingPercent: number) => ({ window: '5-hour', remainingPercent, resetAt: null, windows: [] });
+    const own = await review({
+      accounts: configured(['personal', 'team']), requesterAccounts: requesterAccountKeys({ CLAUDE_CONFIG_DIR: folder('claude-personal') }),
+      allowance: { accounts: { claude: { personal: left(60), team: left(2) } } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    const result = await own.run();
+    expect(result.accounts.claude).toEqual({ label: 'personal', authorOwn: true });
+    expect(own.progress).toContain('claude account "team" below the 10% allowance floor; this review uses "personal".');
+
+    // Every Claude account is low, and Codex is not: Codex reviews the Claude-authored change.
+    const out = await review({
+      accounts: configured(['personal', 'team']),
+      allowance: { accounts: { claude: { personal: left(1), team: left(4) } }, providers: { codex: left(96) } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    const dropped = await out.run();
+    expect(dropped.providerSelection).toEqual(['codex']);
+    expect(dropped.providerFallback).toMatchObject({ dropped: ['claude'], reason: 'low-allowance', restarted: false, message: '4% of its 5-hour allowance left, below the 10% floor' });
+    expect(dropped.allowance.providers.claude).toEqual({ remainingPercent: 4, window: '5-hour', resetAt: null, leftOut: true });
+    expect(dropped).not.toHaveProperty('accounts');
+    expect(out.calls.every((call) => call.provider === 'codex')).toBe(true);
+
+    // The same accounts under a Claude requirement: the provider stays, with the account that has the most left.
+    const required = await review({
+      policy: policy('claude'), accounts: configured(['personal', 'team']),
+      allowance: { accounts: { claude: { personal: left(1), team: left(4) } } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    const kept = await required.run();
+    expect(kept.providerSelection).toEqual(['claude']);
+    expect(kept.accounts.claude.label).toBe('team');
+    expect(kept).not.toHaveProperty('providerFallback');
+  });
+
+  it('moves to the next account by allowance when the chosen one reaches its limit after all', async () => {
+    const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: null, windows: [] });
+    const { run, calls } = await review({
+      policy: policy('claude'), accounts: configured(['personal', 'team', 'spare']),
+      allowance: { accounts: { claude: { personal: left(3), team: left(50), spare: left(90) } } },
+      shardReviewer: async (call: Call) => {
+        if (accountOf(call) === 'spare') throw limit('claude');
+        return reviewed(call);
+      },
+    });
+    const result = await run();
+    expect(result.status).toBe('pass');
+    expect(result.accounts.claude.label).toBe('team');
+    expect(result.accountFallbacks).toMatchObject([{ provider: 'claude', from: 'spare', to: 'team', reason: 'usage-limit' }]);
+    expect(calls.some((call) => call.account === 'personal')).toBe(false);
+  });
+
   it('doctor probes every configured account, not only those of the required providers', async () => {
     const accounts = configured(['team'], ['main']);
     const run = vi.fn(async (command: string, args: string[]) => {
@@ -615,7 +721,10 @@ describe('gate review of the review accounts (ce97208)', () => {
       return { code: 0, stdout: command === 'claude' ? JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }) : 'Logged in using ChatGPT', stderr: '' };
     });
     const result = await verifyPrerequisites('repo', { run, env: {}, config: { providers: 'claude' }, accounts });
-    expect(result.accounts).toEqual({ claude: [{ label: 'team', signedIn: true }], codex: [{ label: 'main', signedIn: true }] });
+    // The required provider's account also carries its allowance (1.24.0):
+    // null here, since this CLI answers no usage request.
+    expect(result.accounts).toEqual({ claude: [{ label: 'team', signedIn: true, allowance: null }], codex: [{ label: 'main', signedIn: true }] });
+    expect(result.allowanceFloorPercent).toBe(10);
     expect(result.providers.selected).toEqual(['claude']);
     expect(await verifyPrerequisites('repo', { run, env: {}, config: { providers: 'claude' } })).not.toHaveProperty('accounts');
   });

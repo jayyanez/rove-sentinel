@@ -1,0 +1,120 @@
+# Allowance preflight: choosing a provider and an account by what is left
+
+Status: implemented in 1.24.0 and verified with the deterministic suite and
+live reads on Windows (see [validation](../validation.md)). It builds on the
+[provider fallback](provider-usage-limit-fallback.md) and the
+[review accounts](review-accounts.md), and replaces the conclusion of the
+latter's research that no CLI exposes the remaining allowance.
+
+## The problem
+
+Under `providers: "auto"`, a provider that runs out of its subscription's
+allowance is found out only when its process fails: the round is discarded,
+the work the other providers did in it is lost, and the review restarts once
+from scratch. A review account that ran out is found out the same way, one
+discarded round per account. The reviewer that is about to run out is known
+beforehand, though: each provider's CLI can say how much of its usage windows
+is left.
+
+## Research
+
+Run against signed-in accounts on Windows on 2026-12-08, with Antigravity CLI
+1.5.25, Claude Code 2.1.337 and Codex CLI 0.174.0. None of the three calls a
+model or spends allowance.
+
+| Provider | The request | What it answers | Standing at the provider |
+| --- | --- | --- | --- |
+| Antigravity | `agy usage --json` | Per model group, a weekly and a 5-hour bucket: `remaining_fraction` and `reset_time` | A documented command (`agy --help`: "Show account quota usage"), from 1.5.22. Sentinel already runs it as the sign-in probe |
+| Claude Code | The `get_usage` control request of a `claude -p` session that reads and writes stream-json | `rate_limits`: the 5-hour and 7-day windows, and weeks scoped to one model, each with a utilization and `resets_at` | The request the Claude Agent SDK sends for its usage method, which the SDK names experimental and subject to change |
+| Codex | The `account/rateLimits/read` request of `codex app-server` | `rateLimits`: a primary and a secondary window, each `usedPercent`, `windowDurationMins` and `resetsAt` | Part of the open-source app-server protocol; `codex --help` marks `app-server` experimental |
+
+Measured: the Antigravity read takes about 3 seconds, the Claude Code one
+about 1.2 seconds, the Codex one under a second. Claude Code answers the
+control request and exits when its input ends, with no prompt on it. The
+Codex app-server stops at the end of its input before it answers, so its
+input is kept open until the answer arrives. Each read is per account: it
+follows `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, as the sign-in probes do.
+
+Not used, on purpose: reading a stored token and calling a provider's web
+endpoint with it. Sentinel reads no credential, and such a call is not the
+CLI's own interface.
+
+## Intended behaviour
+
+1. **Reading.** A review that detects its providers also reads the allowance
+   of each one that is signed in: of the inherited login for a provider
+   without review accounts, of each signed-in account otherwise. A reading
+   is the window with the least left among those that apply to the review's
+   models: Antigravity's buckets of the group that names the model, Claude
+   Code's 5-hour and weekly windows and a model-scoped week of a model the
+   review uses, the two windows of Codex's general limit. Anything but a
+   well-formed answer is no reading.
+2. **The floor.** A reading below `allowanceFloorPercent` of a window
+   (10 by default, 0 to 90; 0 turns the choice off) is low. No reading is
+   never low.
+3. **Accounts.** Within a provider, an account that is low ranks after every
+   account that is not, the author's own included, and before one held for a
+   failure. Among accounts of one rank the one with the most left goes
+   first, then the least recently used. A usage-limit hold still keeps an
+   account out.
+4. **Providers.** A provider is low when its login is, or when every account
+   the review may use is. Low providers are left out, all of them or none,
+   only when the providers that are not low still give the review a provider
+   other than the author's own family: under `auto`, and under `both` while
+   two providers remain. So a low provider still reviews rather than leave
+   the author's family to review its own change alone, and it is tried again
+   when the provider that replaced it fails. An explicit provider or subset
+   never changes provider.
+5. **Nothing silent, nothing stored.** Progress names the provider or
+   account passed over and what it had left. The report, the attestation and
+   the text result carry `allowance` (the floor, and per provider what was
+   left, in which window, its reset, the account's label and `leftOut`). A
+   provider left out at the start is also a `providerFallback` with
+   `reason: "low-allowance"` and `restarted: false`. The pull request
+   comment names the provider and the reason, never an amount or an account.
+   No hold is written: the next review reads the allowance again.
+6. **`status` and `doctor`** show the floor and each provider's and
+   account's reading.
+
+## What it guarantees, and no more
+
+- A reading never refuses a review and never fails one: it only reorders
+  accounts and, under `auto` or `both`, leaves a provider out while the rule
+  above holds. With no reading the review is chosen as before 1.24.0.
+- The read is one bounded process per provider or account, run as every
+  provider process is. Only a process tree whose cleanup could not be
+  verified is raised, as for a sign-in probe; any other failure is no reading.
+- The Claude Code and Codex interfaces are experimental at their providers.
+  If one changes or goes away, its provider has no reading and the
+  usage-limit fallback handles a provider that runs out, as before.
+- The preflight does not predict a review's cost. A provider above the floor
+  can still run out during a round; the fallback restarts the review then.
+
+## Security
+
+No credential is read or sent. The Claude Code request runs with
+`--safe-mode`, `--no-session-persistence` and `--strict-mcp-config`, so no
+project or user customization, hook or MCP server is loaded for it, and
+outside the repository. The readings are amounts of a person's own
+subscription: they stay in local state and local output, and are left out of
+the pull request comment, as account labels are.
+
+## Acceptance
+
+1. Parsing: each provider's answer, the least-left window, a model-scoped
+   week only for its model, a group only for its model, resets in the past,
+   and every malformed answer as no reading.
+2. Reading: the exact request of each CLI; Antigravity's answer reused from
+   the sign-in probe; a non-zero exit, another shape, an error answer, a time
+   limit and a missing CLI as no reading; a cleanup failure raised.
+3. The process runner keeps input open until the output is accepted, ends it
+   then, and still ends a server that never answers at the time limit.
+4. Ranking: most left first, no reading after a reading, low after the
+   author's own and before a failure hold, a usage limit never.
+5. The gate: a low lead provider replaced from the start with no reviewer
+   call to it; kept when only the author's family would remain; brought back
+   when its replacement reaches a usage limit; `both` and explicit
+   requirements; the project floor; a low account passed over; every account
+   low; evidence in the report, the text result and the comment.
+6. `pnpm verify` passes. Live: each CLI's read, `status` and `doctor`, and
+   one review that leaves a low provider out.

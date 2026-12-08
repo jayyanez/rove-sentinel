@@ -36,6 +36,7 @@ reads the same fields from a file outside the repository, named with
 | `lintLanes` | Turn a built-in linter lane off: `{ "ruff": false }`; all six (`shellcheck`, `actionlint`, `gitleaks`, `ruff`, `oxlint`, `hadolint`) are on by default |
 | `lintCommands` | Project lint commands to run in the review checkout; see below |
 | `pathRules` | Optional path-scoped review instructions (`{ "match": "^src/api/", "instructions": "..." }`), up to 32 rules, injected only into shards touching matching files |
+| `allowanceFloorPercent` | The share of a usage window below which a provider, or one of your review accounts, is passed over while another is usable: 0 to 90, 10 by default, 0 to turn that choice off. See [allowance preflight](models.md#allowance-preflight) |
 | `p3Mode` | `require-disposition` (default: P3 advisories need a fix or recorded deferral before push) or `informational` (P3 findings stay visible in reports and PR comments without blocking push) |
 
 Paths use forward slashes and cannot be absolute or contain `..`. Unknown keys
