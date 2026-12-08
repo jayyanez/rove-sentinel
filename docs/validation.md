@@ -8,9 +8,11 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
 - **Readings (`allowance.mjs`):** Antigravity's weekly and 5-hour buckets, and no other kind,
   of the group whose description lists the review's model by the same words as its identifier
   (never a longer or shorter name, nor the same letters joined differently), and only from the
-  usage command's own answer; Claude
+  usage command's own answer and under the heading the CLI writes, every letter of a name
+  counting; Claude
   Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
-  the two windows of Codex's general limit; the least-left window deciding on the exact
+  the two windows of Codex's general limit and of no limit under another name; the least-left
+  window deciding on the exact
   amounts; a window whose reset has passed not counted, when it is read or later, one that
   names no reset (or the epoch itself, in any of the forms that are read) counted as it is, an ISO 8601
   calendar date and time with a zone read as the same instant in the extended and the basic
@@ -22,7 +24,8 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   not counted while the windows beside it are; a reading under the floor
   cited by the window that is under it in the CLI's own unit, and never recorded or shown as
   having reached the floor; each CLI's answer found
-  among its output lines, a Codex answer that carries an error being one; no reading for a
+  among its output lines, a Codex answer that carries an error being one, a message with
+  neither a result nor an error not being one, and a line still arriving not read; no reading for a
   model no group lists, an answer of another shape, an error answer, a non-zero exit (after a
   well-formed answer too), a time limit and a missing program; no reading for a negative use or
   a fraction outside 0 to 1, a window used past its whole read as spent, and an amount just
@@ -36,16 +39,18 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   program resolved on `PATH` alone with the real resolver, never from the working directory
   even when `PATH` lists it, never through a link that points into it (also directly under a
   volume root), the file itself returned with links followed, never a Windows app execution
-  alias, never from a package
+  alias, a `.com` or `.exe` file on Windows whatever `PATHEXT` lists, a quoted `PATH` entry read
+  without its quotes there, never from a package
   manager's folder that is not on `PATH`, never a file the user may not execute, with `PATH`
   read as the system does on each platform, and no process at all when `PATH` has none; one resolved
   program for a provider's version, sign-in probe and read, for the inherited login and for
   each review account, a provider with none reported as not installed; Antigravity's answer reused
   from the sign-in probe, within the read's output bound, so `agy usage --json` runs once; and
-  a process tree whose cleanup could not be verified raised, never swallowed.
+  a process tree whose cleanup could not be verified, and a read the stopping watcher ended,
+  raised, never swallowed.
 - **The process runner:** `endInputWhen` against a real child that answers after its first line
   and exits at the end of its input (no answer when the input ends at once, the answer when it
-  is kept open), a server that never answers ended at the time limit, and a predicate that
+  is kept open), an answer that arrives in pieces, a server that never answers ended at the time limit, and a predicate that
   throws.
 - **Detection:** nothing read unless asked; each available provider's and each signed-in
   account's reading carried, under that account's folder only; a provider that is not signed in
@@ -66,8 +71,8 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   change reviewed by a low Claude; a window that has already refilled; `both`, an explicit
   provider and an explicit subset; a project floor of 0 and of 50; two providers left out for
   different reasons, each with its own reason and time; a dry run reading nothing; a low
-  account passed over, also when the chosen account has no reading, and a held one not put
-  down to its allowance; the author's own used before a low one, and the text result saying
+  account passed over, also when the chosen account has no reading, and neither a held one nor
+  the author's own put down to its allowance; the author's own used before a low one, and the text result saying
   why; every account of a provider low under
   `auto` and under an explicit requirement; a provider that switched accounts going on with a
   low one; and the next account by allowance after a usage limit. The report, the attestation,
@@ -80,7 +85,7 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   that reset while its CLI was answering not counted, and no process for a reading in a status
   that did not ask (none at all when no review account is configured).
 
-1,308 deterministic tests passed in 44 files on Windows on the development host, and
+1,310 deterministic tests passed in 44 files on Windows on the development host, and
 `pnpm verify:package` passed (`rove-sentinel@1.24.0`).
 
 Live on Windows against Antigravity CLI `1.5.25` and `1.5.26`, Claude Code `2.1.337` and Codex
@@ -106,9 +111,17 @@ CLI `0.174.0`, each signed in through its subscription:
   first commit of this change, not the installed gate's attestation; what it and the installed
   gate's reviews found was fixed in the change and is covered by the tests above.
 
+- A second review with the candidate engine, of the head the installed gate had passed, again
+  in an isolated state root with the floor at 20: Antigravity, by then at 13.5%, was left out
+  with a null `retryAfter` and its reset, the account at 0% was recorded under `passedOver` with
+  what it had left, and each provider's program was resolved on `PATH`. What that review found
+  was fixed in the change as well.
+
 Not yet run live: a provider that actually runs out during a round after the preflight chose
-it, a review that restarts with a provider left out for its allowance, macOS, and a review by
-the candidate engine of the change as it now stands.
+it, a review that restarts with a provider left out for its allowance, and macOS. One test of
+the suite that this change does not touch (`automaticUpdates.test.ts`, a live watcher whose
+GitHub polls fail) failed once in a full run on a loaded host and passed in every run by
+itself, with and without this change.
 
 ## 1.23.0 Temporary branch-scoped provider, model, and effort overrides — 2026-12-02
 

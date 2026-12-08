@@ -60,8 +60,9 @@ and filesystem permissions appropriate to your repositories. Never commit
 provider tokens or upload complete local state as a public debugging artifact.
 
 Review [accounts](models.md#accounts) are paths on your machine. Sentinel keeps
-them in your per-user accounts file and sets the chosen one, as
-`CLAUDE_CONFIG_DIR` or `CODEX_HOME`, only in that provider's reviewer process.
+them in your per-user accounts file and sets one, as `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME`, only in a process of that provider: the reviewer's for the
+chosen account, and the sign-in and allowance probes of each account.
 It never reads, copies or logs anything inside an account folder; it runs the
 CLI's own sign-in status with the folder set. A request queued for the watcher
 carries a digest of the author's folder, and reports, attestations and logs
@@ -77,8 +78,8 @@ provider's accounts, so a label never names the wrong account. `install`
 writes a named accounts file's path into the local scheduled watcher, never
 into a report.
 
-From 1.24.0 a review asks each signed-in provider's own CLI how much of its
-subscription's allowance is left ([allowance preflight](models.md#allowance-preflight)):
+From 1.24.0 a review asks the own CLI of each provider it may use how much of
+its subscription's allowance is left ([allowance preflight](models.md#allowance-preflight)):
 `agy usage --json`, one usage request to a `claude -p` session, and one
 rate-limit request to `codex app-server`. These are local requests to the
 CLI under your login; Sentinel reads no token, calls no provider endpoint
@@ -90,9 +91,11 @@ none when `PATH` has none. Windows looks in the working directory first, and
 these probes run in the repository, so before 1.24.0 a file named as a
 provider's program in the checkout could be started there. The search skips
 a folder inside the checkout and a link whose target is inside it, does not
-search a relative entry of `PATH`, and starts the file itself, with every
-link followed, so what runs is the file that was checked; a Windows app
-execution alias, whose target cannot be read, is not taken. This is the detection's guarantee: a
+search a relative entry of `PATH`, and starts the path of the file itself,
+with every link followed, the one that was checked; a Windows app execution
+alias, whose target cannot be read, is not taken. A path is not a seal: a
+program that is replaced at that path afterwards is what runs then, as with
+any installed program. This is the detection's guarantee: a
 reviewer process is started by the provider's name, as before, in a folder
 Sentinel creates for it outside the checkout. The request runs with the
 directory and environment of the sign-in probe before it. The

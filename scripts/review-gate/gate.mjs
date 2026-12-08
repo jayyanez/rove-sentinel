@@ -2104,8 +2104,16 @@ async function runGateWithLease({
     usageLimits[provider] = lowAllowanceRecord(left, floorPercent);
     progress(`${provider} left out of this review: ${describeAllowance(left, { below: floorPercent })}, below the ${floorPercent}% floor; reviewing with ${selectedProviders.join(' and ')}.`);
   }
-  if (lowProviders.length && !allowanceChoice.leftOut.length) {
-    progress(`${lowProviders.join(' and ')} ${lowProviders.length > 1 ? 'are' : 'is'} below the ${floorPercent}% allowance floor, and no other provider can take ${lowProviders.length > 1 ? 'their' : 'its'} place in this review; it goes on with ${lowProviders.length > 1 ? 'them' : 'it'}.`);
+  // A low provider that stays: kept because the review already switched
+  // accounts for it, or because nothing can take its place.
+  const stayingLow = lowProviders.filter((provider) => !allowanceChoice.leftOut.includes(provider));
+  const keptForSwitch = stayingLow.filter((provider) => switchedAccounts.has(provider));
+  const irreplaceable = stayingLow.filter((provider) => !keptForSwitch.includes(provider));
+  for (const provider of keptForSwitch) {
+    progress(`${provider} is below the ${floorPercent}% allowance floor; this review already switched accounts for it and goes on with its next account.`);
+  }
+  if (irreplaceable.length) {
+    progress(`${irreplaceable.join(' and ')} ${irreplaceable.length > 1 ? 'are' : 'is'} below the ${floorPercent}% allowance floor, and no other provider can take ${irreplaceable.length > 1 ? 'their' : 'its'} place in this review; it goes on with ${irreplaceable.length > 1 ? 'them' : 'it'}.`);
   }
   // One account per selected provider that has accounts: the best ranked of
   // those signed in. The rest are the restart's alternatives.
@@ -2118,9 +2126,11 @@ async function runGateWithLease({
     accountSelection[provider] = ranked[0];
     accountAlternatives[provider] = ranked.slice(1).map((account) => account.label);
     // The accounts a better one was chosen over for their allowance alone:
-    // low, and not held (a held one ranks last for its hold). They stay the
-    // last alternatives of a restart.
-    const passedOver = ranked[0].lowAllowance ? [] : ranked.slice(1).filter((account) => account.lowAllowance === true && !account.held);
+    // low, not held (a held one ranks last for its hold) and not the
+    // author's own (which ranks after the others whatever it has left). They
+    // stay the last alternatives of a restart.
+    const passedOver = ranked[0].lowAllowance ? []
+      : ranked.slice(1).filter((account) => account.lowAllowance === true && !account.held && !account.authorOwn);
     if (passedOver.length) {
       accountsPassedOver[provider] = passedOver;
       progress(`${provider} ${passedOver.map((account) => `account "${account.label}" has ${describeAllowance(citedWindow(account.allowance, floorPercent), { below: floorPercent }).replace(' its ', ' the ')}`).join(', ')}, below the ${floorPercent}% floor; this review uses "${ranked[0].label}".`);

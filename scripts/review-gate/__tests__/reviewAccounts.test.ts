@@ -730,6 +730,21 @@ describe('gate review of the review accounts (ce97208)', () => {
     expect(formatGateResult(result)).toContain('no other claude account was usable.');
   });
 
+  it("does not put down to its allowance the author's own account, which ranks last whatever it has left", async () => {
+    const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: null, windows: [{ window: 'weekly', remainingPercent, resetAt: null }] });
+    const { run, progress } = await review({
+      policy: policy('claude'), accounts: configured(['personal', 'team']),
+      requesterAccounts: requesterAccountKeys({ CLAUDE_CONFIG_DIR: folder('claude-personal') }),
+      allowance: { accounts: { claude: { personal: left(2), team: left(60) } } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    const result = await run();
+    // "team" reviews because it is not the author's: "personal" being low changed nothing.
+    expect(result.accounts.claude).toEqual({ label: 'team', authorOwn: false });
+    expect(result.allowance.providers.claude).toEqual({ account: 'team', remainingPercent: 60, window: 'weekly', resetAt: null });
+    expect(progress.some((line) => line.includes('allowance floor'))).toBe(false);
+  });
+
   it('judges a provider by the account it would review with, not by one held in reserve', async () => {
     const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: null, windows: [{ window: 'weekly', remainingPercent, resetAt: null }] });
     // "personal" is low and free; "team" has plenty and is held for a failure, so it ranks last.
@@ -779,8 +794,11 @@ describe('gate review of the review accounts (ce97208)', () => {
     });
     const result = await run();
     expect(result.status).toBe('pass');
-    // The switch was announced, and happens: Claude is not left out for the low account.
+    // The switch was announced, and happens: Claude is not left out for the low account,
+    // and the review says why it goes on with a provider that is below the floor.
     expect(progress.some((line) => line.endsWith('restarting this review with another claude account.'))).toBe(true);
+    expect(progress).toContain('claude is below the 10% allowance floor; this review already switched accounts for it and goes on with its next account.');
+    expect(progress.some((line) => line.includes('no other provider can take'))).toBe(false);
     expect(result.providerSelection).toEqual(['claude', 'codex']);
     expect(result.accounts.claude.label).toBe('team');
     expect(result.accountFallbacks).toMatchObject([{ provider: 'claude', from: 'personal', to: 'team', reason: 'usage-limit' }]);

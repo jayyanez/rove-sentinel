@@ -29,11 +29,13 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   case on Windows, that exact name elsewhere), searches its absolute folders only, skips a
   folder inside the checkout and a link whose target is inside it, and starts the file itself
   with every link followed; a Windows app execution alias, whose target cannot be read, is not
-  taken. `doctor` searches once for each provider its two detections probe. A reviewer process is still
+  taken. On Windows a program is a `.com` or `.exe` file whatever `PATHEXT` lists, and a quoted
+  `PATH` entry is read without its quotes. `doctor` searches once for each provider its two
+  detections probe. A reviewer process is still
   started by the provider's name, in a folder Sentinel creates for it outside the checkout.
 - **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
   review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
-  which apply to every model; the two windows of Codex's general limit. A week scoped to one
+  which apply to every model; the two windows of Codex's general limit, the one named `codex`. A week scoped to one
   Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
   window with the least left. Each window is compared with the floor in the unit its CLI gave,
   with no conversion in between, so an amount equal to the floor is never low and one under it,
@@ -84,7 +86,8 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   with the new `reason: "low-allowance"` and `restarted: false`; it holds nothing, so it has the
   reset its CLI reported in `resetAt`, when it named one, and a null `retryAfter`. When several
   providers were left out at the start, `byProvider` gives each one's reason and time; a
-  restarted review names those it left out at its own start under `alsoLeftOut`. The GitHub
+  review that restarted without a provider names those it left out at its own start under
+  `alsoLeftOut`. The GitHub
   comment says a provider was left out for its allowance, never an amount or an account.
 - **`doctor` and `status --allowance`.** `doctor` shows `allowanceFloorPercent`, each selected
   provider's reading in `providers.availability`, and every signed-in account's in `accounts`.

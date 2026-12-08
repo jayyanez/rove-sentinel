@@ -151,10 +151,20 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(antigravityAllowance(agyUsage(), { models: ['gemini4neon'], now })).toBeNull();
     expect(antigravityAllowance(agyUsage(), { models: ['Gemini_4.Neon'], now })).toMatchObject({ remainingPercent: 16 });
     expect(antigravityAllowance(agyUsage(), { models: ['gemini-4-carbon'], now })).toMatchObject({ remainingPercent: 16 });
-    // A group that lists no model names says nothing about any model.
+    // A group that lists no model names says nothing about any model, and neither
+    // does a description under another heading than the one the CLI writes.
     const unlisted = agyUsage();
-    unlisted.command.data.groups[0].description = '';
-    expect(antigravityAllowance(unlisted, { models: ['gemini-4-neon'], now })).toBeNull();
+    for (const description of ['', 'Gemini 4 Neon, Gemini 4 Carbon', 'Not available for: Gemini 4 Neon', 'Models: Gemini 4 Neon']) {
+      unlisted.command.data.groups[0].description = description;
+      expect([description, antigravityAllowance(unlisted, { models: ['gemini-4-neon'], now })]).toEqual([description, null]);
+    }
+    unlisted.command.data.groups[0].description = 'MODELS  within this group : Gemini 4 Neon';
+    expect(antigravityAllowance(unlisted, { models: ['gemini-4-neon'], now })).toMatchObject({ remainingPercent: 16 });
+    // Every letter of a name counts, of any script: a name with one more is another model.
+    const lettered = agyUsage();
+    lettered.command.data.groups[0].description = 'Models within this group: Gemini 4 Neon \u03b2, Gemini 4 Neon\u00e9';
+    expect(antigravityAllowance(lettered, { models: ['gemini-4-neon'], now })).toBeNull();
+    expect(antigravityAllowance(lettered, { models: ['gemini-4-neon-\u03b2'], now })).toMatchObject({ remainingPercent: 16 });
   });
 
   it('takes no amount outside its range for a reading, and never rounds one up', () => {
@@ -174,8 +184,12 @@ describe('an allowance read from a provider CLI answer', () => {
       expect(justUnder.remainingPercent).toBe(100 - used);
       expect(justUnder.remainingPercent).toBeLessThan(10);
       expect(isLowAllowance(justUnder, 10)).toBe(true);
-      expect(describeAllowance({ ...justUnder, resetAt: null })).toBe('9.9% of its weekly allowance left');
+      // Cited as a window under the floor, it is shown under it.
+      expect(describeAllowance(citedWindow(justUnder, 10), { below: 10 })).toMatch(/^9\.9% of its weekly allowance left/);
     }
+    // Text shows a tenth, rounded down, of the amount and not of its binary noise.
+    expect(describeAllowance({ window: 'weekly', remainingPercent: 0.29 * 100, resetAt: null })).toBe('29% of its weekly allowance left');
+    expect(describeAllowance({ window: 'weekly', remainingPercent: 12.39, resetAt: null })).toBe('12.3% of its weekly allowance left');
     expect(isLowAllowance(claudeAllowance(claudeUsage(90), { now }), 10)).toBe(false);
     expect(antigravityAllowance(agyUsage(0.165), { models: ['gemini-4-neon'], now }).remainingPercent).toBe(0.165 * 100);
     // An amount equal to the floor is not under it, whatever its percentage is in binary:
@@ -409,6 +423,12 @@ describe('an allowance read from a provider CLI answer', () => {
         .toEqual({ window: '1440-minute', remainingPercent: 88, resetAt: null, usedPercent: 12, windows: [{ window: '1440-minute', remainingPercent: 88, resetAt: null, usedPercent: 12 }] });
     }
     expect(codexAllowance({ rateLimits: { primary: null, secondary: null } }, { now })).toBeNull();
+    // Only the general limit: one under another name is scoped to something else.
+    const scoped = codexUsage(99);
+    for (const [limitId, read] of [['codex', true], [null, true], [undefined, true], ['codex_other_model', false], ['', false], [7, false]] as Array<[unknown, boolean]>) {
+      scoped.rateLimits.limitId = limitId as never;
+      expect([limitId, codexAllowance(scoped, { now }) !== null]).toEqual([limitId, read]);
+    }
     expect(codexAllowance({}, { now })).toBeNull();
     expect(codexAllowance(null, { now })).toBeNull();
   });
@@ -424,6 +444,16 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(codexRateLimitsAnswer(`${JSON.stringify({ id: 1, error: { code: -32600, message: 'not signed in' } })}\n`)).toBeNull();
     // An answer that carries an error is an error, whatever else it carries.
     expect(codexRateLimitsAnswer(`${JSON.stringify({ id: 1, error: { message: 'stale' }, result: codexUsage() })}\n`)).toBeNull();
+    // A message with the number and neither a result nor an error is not the answer.
+    expect(codexRateLimitsAnswer(`${JSON.stringify({ id: 1 })}\n`)).toBeUndefined();
+    expect(codexRateLimitsAnswer(`${JSON.stringify({ id: 1 })}\n${JSON.stringify({ id: 1, result: codexUsage() })}\n`)).toMatchObject({ rateLimits: {} });
+    // While the server still writes, a line without its end is not read: it may be growing.
+    const answer = JSON.stringify({ id: 1, result: codexUsage() });
+    expect(codexRateLimitsAnswer(answer, { growing: true })).toBeUndefined();
+    expect(codexRateLimitsAnswer(`${answer}\n`, { growing: true })).toMatchObject({ rateLimits: {} });
+    // Once it has exited, its last line is read with or without a line end.
+    expect(codexRateLimitsAnswer(answer)).toMatchObject({ rateLimits: {} });
+    expect(claudeUsageResponse(claudeOutput(claudeUsage()).trimEnd())).toMatchObject({ rate_limits_available: true });
     // A request the server sends with the same number is not the answer.
     expect(codexRateLimitsAnswer(`${JSON.stringify({ id: 1, method: 'server/request', params: {} })}\n`)).toBeUndefined();
   });
@@ -601,7 +631,8 @@ describe('reading an allowance from the provider CLI', () => {
     }
     const real = async (target: string) => (await import('node:fs/promises')).realpath(target);
     // The real resolver is used with the real runner: PATH decides, and the checkout is excluded even when PATH lists it.
-    const pathOf = (...directories: string[]) => ({ PATH: directories.join(path.delimiter), PATHEXT: '.EXE' });
+    // PATHEXT lists no program extension here: a provider's program is found whatever it lists.
+    const pathOf = (...directories: string[]) => ({ PATH: directories.join(path.delimiter), PATHEXT: '.CMD;.PS1' });
     expect(await providerProgram('claude', { run: runProcess, env: pathOf(bin), cwd: checkout })).toBe(path.join(await real(bin), file));
     expect(await providerProgram('claude', { run: runProcess, env: pathOf(checkout, bin), cwd: checkout })).toBe(path.join(await real(bin), file));
     expect(await providerProgram('claude', { run: runProcess, env: pathOf(checkout), cwd: checkout })).toBeNull();
@@ -628,7 +659,7 @@ describe('reading an allowance from the provider CLI', () => {
     if (process.platform === 'win32') {
       expect(await providerProgram('claude', { run: runProcess, env: { ...pathOf(), LOCALAPPDATA: managed }, cwd: checkout })).toBeNull();
       // The search path is PATH whatever its letter case, as Windows reads it.
-      expect(await providerProgram('claude', { run: runProcess, env: { pAtH: bin, PathExt: '.EXE' }, cwd: checkout })).toBe(path.join(await real(bin), file));
+      expect(await providerProgram('claude', { run: runProcess, env: { pAtH: bin, PathExt: '.CMD' }, cwd: checkout })).toBe(path.join(await real(bin), file));
     } else {
       // Off Windows the variable is PATH, exactly: another spelling is another variable.
       expect(await providerProgram('claude', { run: runProcess, env: { Path: bin }, cwd: checkout })).toBeNull();
@@ -650,11 +681,26 @@ describe('reading an allowance from the provider CLI', () => {
       expect(await readAllowance(provider, { run, env: { PATH: 'bin' }, cwd: checkout, models: ['gemini-4-neon'], resolve: none, now })).toBeNull();
     }
     expect(run).not.toHaveBeenCalled();
-    expect(seen[0]).toEqual(['claude', { env: { PATH: 'bin' }, exclude: [checkout], managed: false, executable: true, canonical: true, platform: process.platform }]);
+    expect(seen[0]).toEqual(['claude', {
+      env: { PATH: 'bin', ...(process.platform === 'win32' ? { PATHEXT: '.COM;.EXE' } : {}) },
+      exclude: [checkout], managed: false, executable: true, canonical: true, platform: process.platform,
+    }]);
+    // Windows reads a quoted PATH entry without its quotes; elsewhere a quote is part of a name.
+    const quoted = { env: { PATH: `"${bin}"`, PATHEXT: '.EXE' }, managed: false };
+    if (process.platform === 'win32') {
+      expect(await resolveExecutable('claude', { ...quoted, platform: 'win32' })).toBe(path.join(await real(bin), file));
+      expect(await providerProgram('claude', { run: runProcess, env: { PATH: `"${bin}";"${checkout}"` }, cwd: checkout })).toBe(path.join(await real(bin), file));
+      expect(await providerProgram('claude', { run: runProcess, env: { PATH: `"${checkout}"` }, cwd: checkout })).toBeNull();
+    } else {
+      expect(await resolveExecutable('claude', quoted)).toBeNull();
+    }
+    const anyProgram = { PATH: bin, PATHEXT: '.EXE' };
+    const bare = path.parse(file).name;
+    expect(await resolveExecutable(bare, { env: anyProgram })).toBe(path.join(await real(bin), file));
     // A folder directly under a volume root is inside it: the root already ends with the separator.
     const root = path.parse(checkout).root;
-    expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root] })).toBeNull();
-    expect(await resolveExecutable(file.replace(/\.exe$/, ''), { env: pathOf(bin), exclude: [root], canonical: true })).toBeNull();
+    expect(await resolveExecutable(bare, { env: anyProgram, exclude: [root] })).toBeNull();
+    expect(await resolveExecutable(bare, { env: anyProgram, exclude: [root], canonical: true })).toBeNull();
     // A Windows app execution alias cannot be read, so it is no file that was checked:
     // a caller that needs the file itself does not take it.
     const apps = path.join(await mkdtemp(path.join(os.tmpdir(), 'sentinel-allowance-apps-')), 'WindowsApps');
@@ -685,6 +731,9 @@ describe('reading an allowance from the provider CLI', () => {
     expect(options.endInputWhen(`${JSON.stringify({ id: 0, result: {} })}\n`)).toBe(false);
     expect(options.endInputWhen(codexOutput(codexUsage()))).toBe(true);
     expect(options.endInputWhen(`${JSON.stringify({ id: 1, error: { message: 'no' } })}\n`)).toBe(true);
+    // The input stays open over an answer that is still arriving, and over a message that is not one.
+    expect(options.endInputWhen(JSON.stringify({ id: 1, result: codexUsage() }))).toBe(false);
+    expect(options.endInputWhen(`${JSON.stringify({ id: 1 })}\n`)).toBe(false);
     // An answer that also carries an error ends the wait, and is no reading.
     const both = vi.fn(async () => ok(`${JSON.stringify({ id: 1, error: { message: 'stale' }, result: codexUsage() })}\n`));
     expect(await readAllowance('codex', { run: both, now })).toBeNull();
@@ -746,6 +795,11 @@ describe('reading an allowance from the provider CLI', () => {
       }
     }
     expect(await readAllowance('another-provider', { run: async () => ok('') })).toBeNull();
+    // A read the stopping watcher ended is not a CLI that gave no reading.
+    const stopped = async () => { throw Object.assign(new Error('Shared review watcher stopped claude.'), { code: 'TERMINATED' }); };
+    for (const provider of ['claude', 'codex', 'antigravity']) {
+      await expect(readAllowance(provider, { run: stopped, models: ['gemini-4-neon'], now })).rejects.toMatchObject({ code: 'TERMINATED' });
+    }
   });
 });
 
@@ -866,6 +920,20 @@ describe('provider detection with allowance readings', () => {
     await probeAccountSignIns('repo', { claude: accounts.claude }, { run, env, resolve, programs: { claude: program('other-claude') } });
     expect(resolved).toEqual([]);
     expect(run.mock.calls.map(([command]) => command)).toEqual([program('other-claude')]);
+  });
+
+  it('takes no reading from an Antigravity answer whose sign-in fields are not what the CLI writes', async () => {
+    for (const odd of [{ loggedIn: 'true' }, { loggedIn: 1 }, { loggedIn: null }, { authMethod: 7 }, { authMethod: ['google'] }]) {
+      const run = probe({ antigravity: { ...agyUsage(0.01), ...odd } });
+      const result = await detectSubscriptions('repo', { run, env, allowance, mode: 'antigravity' });
+      // The sign-in is judged as before; the reading is not taken.
+      expect([odd, result.availability.antigravity.allowance]).toEqual([odd, null]);
+    }
+    for (const plain of [{}, { loggedIn: true }, { loggedIn: true, authMethod: 'google' }]) {
+      const run = probe({ antigravity: { ...agyUsage(0.01), ...plain } });
+      const result = await detectSubscriptions('repo', { run, env, allowance, mode: 'antigravity' });
+      expect(result.availability.antigravity.allowance).toMatchObject({ remainingPercent: 1 });
+    }
   });
 
   it('takes a sign-in answer past the bound of an allowance read for a sign-in only', async () => {
@@ -1264,5 +1332,11 @@ describe('status', () => {
     const asked = await gateStatus({ repoRoot: root, allowance: true }, dependencies);
     expect(asked.allowance).toEqual({ floorPercent: 10, providers: { claude: null, antigravity: null, codex: null } });
     expect(run.mock.calls.filter(([command]) => ['claude', 'codex', 'agy'].includes(command as unknown as string))).toHaveLength(3);
+    // With an accounts file that cannot be read a review does not start, so no inherited login is asked.
+    run.mockClear();
+    const broken = await gateStatus({ repoRoot: root, allowance: true }, { ...dependencies, loadUserAccounts: async () => { throw new Error('invalid accounts file'); } });
+    expect(broken.accounts).toEqual({ error: 'invalid accounts file' });
+    expect(broken.allowance).toEqual({ floorPercent: 10, providers: {} });
+    expect(run.mock.calls.some(([command]) => ['claude', 'codex', 'agy'].includes(command as unknown as string))).toBe(false);
   });
 });

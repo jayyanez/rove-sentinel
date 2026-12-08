@@ -57,8 +57,10 @@ allowance. Nothing was run against an account.
 
 ### Whether either CLI exposes the remaining allowance
 
-Superseded by 1.24.0: both interfaces below, and Antigravity's `agy usage`,
-are now read before a review, and `rankAccounts` ranks by what is left: an
+Superseded by 1.24.0: Codex's app-server request below, Claude Code's usage
+through a control request of `claude -p` (not the status line described
+below), and Antigravity's `agy usage`, are now read before a review, and
+`rankAccounts` ranks by what is left: an
 account below the allowance floor after every account that is not, the
 author's own included, and within a rank the most left first, before the
 least recently used. That replaces the ranking rule under "Intended

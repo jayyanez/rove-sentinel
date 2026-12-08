@@ -47,13 +47,16 @@ const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const leftOfUsed = (used) => (finite(used) && used >= 0 ? Math.max(0, 100 - used) : null);
 // What is left from a fraction: only a fraction from 0 to 1 is a reading.
 const leftOfFraction = (fraction) => (finite(fraction) && fraction >= 0 && fraction <= 1 ? fraction * 100 : null);
-// How text shows an amount: to a tenth, rounded down, so a reading under a
-// floor is never shown as having reached it. Nothing is decided on it.
-const shown = (value) => Math.floor(value * 10) / 10;
+// How text shows an amount: to a tenth, rounded down. Twelve significant
+// digits first, so the binary noise of a conversion is not a tenth (0.29 of
+// a window shows as 29%, not 28.9%). Nothing is decided on it, and a window
+// under the floor is shown under it by `citedWindow`.
+const shown = (value) => Math.floor(Number((value * 10).toPrecision(12))) / 10;
 // A model identifier and a listed name as their words, without case or
 // punctuation: "gemini-4-neon" and "Gemini 4 Neon" are the same words;
-// "gemini-4neon" is not.
-const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
+// "gemini-4neon" is not. Every letter and digit counts, of any script, so a
+// name with another letter after it is another name.
+const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() : '');
 
 // The reset times that are read, and no other: seconds since the epoch, or
 // an ISO 8601 calendar date and time of day with a zone, in the extended
@@ -186,14 +189,17 @@ export function currentAllowance(value, now = Date.now()) {
 const ANTIGRAVITY_WINDOWS = Object.freeze({ '5h': '5-hour', weekly: 'weekly' });
 
 /**
- * The model names a group's description lists ("Models within this group:
- * A, B"), each compared whole, word for word: a model is never matched by a
- * longer or a shorter name that contains it, nor by one whose words differ.
+ * The model names a group's description lists, in the one form the CLI
+ * writes ("Models within this group: A, B"), each compared whole, word for
+ * word: a model is never matched by a longer or a shorter name that contains
+ * it, nor by one whose words differ. A description under any other heading
+ * lists no model.
  */
 function groupModels(group) {
   const description = typeof group.description === 'string' ? group.description : '';
-  const list = description.includes(':') ? description.slice(description.indexOf(':') + 1) : description;
-  return new Set(list.split(',').map(words).filter(Boolean));
+  const colon = description.indexOf(':');
+  if (colon < 0 || words(description.slice(0, colon)) !== 'models within this group') return new Set();
+  return new Set(description.slice(colon + 1).split(',').map(words).filter(Boolean));
 }
 
 /**
@@ -239,10 +245,15 @@ export function claudeAllowance(response, { now = Date.now() } = {}) {
 const codexWindow = (minutes) => (minutes === 300 ? '5-hour' : minutes === 10080 ? 'weekly'
   : Number.isFinite(minutes) && minutes > 0 ? `${Math.round(minutes)}-minute` : 'quota');
 
-/** From Codex's `account/rateLimits/read` answer: the windows of its general limit. */
+/**
+ * From Codex's `account/rateLimits/read` answer: the windows of its general
+ * limit, the one named `codex` (or not named). A limit under another name
+ * is scoped to something else and is not read.
+ */
 export function codexAllowance(result, { now = Date.now() } = {}) {
   const limits = result?.rateLimits;
   if (!isObject(limits)) return null;
+  if (limits.limitId !== undefined && limits.limitId !== null && limits.limitId !== 'codex') return null;
   const windows = [];
   for (const key of ['primary', 'secondary']) {
     const entry = limits[key];
@@ -287,8 +298,9 @@ export function citedWindow(value, floorPercent = 0) {
   const cited = leastLeft(low);
   // Under the floor in its own unit, so its percentage is recorded and shown
   // under it as well: a fraction a hair below the floor may convert to the
-  // floor itself.
-  const justUnder = floorPercent - floorPercent * Number.EPSILON;
+  // floor itself. A billionth of a percent under it is under it at the
+  // precision text shows.
+  const justUnder = floorPercent - 1e-9;
   return { ...cited, remainingPercent: Math.min(cited.remainingPercent, justUnder) };
 }
 
@@ -417,9 +429,13 @@ export const CODEX_USAGE_INPUT = `${[
   { method: 'account/rateLimits/read', id: CODEX_REQUEST_ID },
 ].map((message) => JSON.stringify(message)).join('\n')}\n`;
 
-function jsonLines(stdout) {
+function jsonLines(stdout, { growing = false } = {}) {
   const messages = [];
-  for (const raw of typeof stdout === 'string' ? stdout.split(/\r?\n/) : []) {
+  const text = typeof stdout === 'string' ? stdout : '';
+  // While the process still writes, whole lines only: what follows the last
+  // line end may still be growing.
+  const complete = growing ? text.slice(0, text.lastIndexOf('\n') + 1) : text;
+  for (const raw of complete.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line.startsWith('{')) continue;
     try {
@@ -439,9 +455,16 @@ export function claudeUsageResponse(stdout) {
   return answer?.response?.subtype === 'success' && isObject(answer.response.response) ? answer.response.response : null;
 }
 
-/** Codex's answer to the rate-limit request among its output lines: its result, null for an error (alone or beside a result), or undefined while none came. */
-export function codexRateLimitsAnswer(stdout) {
-  const answer = jsonLines(stdout).find((message) => message.id === CODEX_REQUEST_ID && !('method' in message));
+/**
+ * Codex's answer to the rate-limit request among its whole output lines: its
+ * result, null for an error (alone or beside a result), or undefined while
+ * none came. An answer is a message with that request's number and a result
+ * or an error; one with neither is not one. `growing`: the process is still
+ * writing, and a line without its end is not read yet.
+ */
+export function codexRateLimitsAnswer(stdout, { growing = false } = {}) {
+  const answer = jsonLines(stdout, { growing }).find((message) => message.id === CODEX_REQUEST_ID && !('method' in message)
+    && ('result' in message || 'error' in message));
   if (!answer) return undefined;
   return isObject(answer.result) && !('error' in answer) ? answer.result : null;
 }
@@ -477,9 +500,9 @@ export async function providerProgram(provider, { run = runProcess, env = proces
   const find = resolve ?? programResolver(run);
   // The search path as the system reads it: PATH, whatever its letter case
   // on Windows, and that exact name elsewhere.
-  const search = { PATH: getEnvValue(env, 'PATH', { platform }) ?? '' };
-  const extensions = platform === 'win32' ? getEnvValue(env, 'PATHEXT', { platform }) : undefined;
-  if (typeof extensions === 'string') search.PATHEXT = extensions;
+  // On Windows a program is a .com or .exe file, as a process started
+  // without a shell finds it, whatever PATHEXT lists.
+  const search = { PATH: getEnvValue(env, 'PATH', { platform }) ?? '', ...(platform === 'win32' ? { PATHEXT: '.COM;.EXE' } : {}) };
   // The file itself, not a link to it: what was checked is what is started.
   return find(providerCommand(provider), { env: search, exclude: [cwd], managed: false, executable: true, canonical: true, platform });
 }
@@ -490,7 +513,8 @@ export async function providerProgram(provider, { run = runProcess, env = proces
  * sign-in probe ran in, and `program` the program it started (resolved here
  * when the caller has none). `usageStatus` is an `agy usage --json` answer
  * already at hand (the sign-in probe's). Only a process tree whose cleanup
- * could not be verified is raised, as for any provider process.
+ * could not be verified, or a read the stopping watcher ended, is raised, as
+ * for any provider process.
  */
 export async function readAllowance(provider, {
   run = runProcess, env = process.env, models = [], usageStatus, now: fixedNow, cwd, resolve, program: given,
@@ -519,12 +543,14 @@ export async function readAllowance(provider, {
         env,
         input: CODEX_USAGE_INPUT,
         // The server stops at the end of its input: it is kept open until it answers.
-        endInputWhen: (stdout) => codexRateLimitsAnswer(stdout) !== undefined,
+        endInputWhen: (stdout) => codexRateLimitsAnswer(stdout, { growing: true }) !== undefined,
       });
       return result.code === 0 ? codexAllowance(codexRateLimitsAnswer(result.stdout), { now: clock() }) : null;
     }
   } catch (error) {
-    if (processTreeCleanupFailureCode(error)) throw error;
+    // A tree that could not be cleaned up, and a read the stopping watcher
+    // ended: neither is a CLI that gave no reading.
+    if (processTreeCleanupFailureCode(error) || error?.code === 'TERMINATED') throw error;
   }
   return null;
 }

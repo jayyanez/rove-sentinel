@@ -86,8 +86,11 @@ async function authError(provider, { run, repoRoot, env, seen = null, command })
     if (!hasUsageCommand && !hasSuccessResponse && !hasNonEmptyQuotas && !hasNonEmptyGroups && !hasExplicitLogin) {
       return 'Antigravity CLI usage status returned an unexpected shape.';
     }
-    // A larger answer is still a sign-in, never an allowance reading.
-    if (seen) seen.usageStatus = Buffer.byteLength(auth.stdout, 'utf8') <= LIMITS.allowanceProbeOutputBytes ? status : null;
+    // A larger answer is still a sign-in, never an allowance reading; and
+    // neither is one whose sign-in fields are not what the CLI writes.
+    const plainLogin = (status.loggedIn === undefined || status.loggedIn === true)
+      && (status.authMethod === undefined || typeof status.authMethod === 'string');
+    if (seen) seen.usageStatus = plainLogin && Buffer.byteLength(auth.stdout, 'utf8') <= LIMITS.allowanceProbeOutputBytes ? status : null;
     return null;
   }
   if (auth.code !== 0) return `${provider} authentication check failed.`;

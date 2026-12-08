@@ -95,7 +95,9 @@ export async function resolveExecutable(name, {
     ? [env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links') : null,
       env.ProgramFiles ? path.join(env.ProgramFiles, 'WinGet', 'Links') : null]
     : platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [];
-  for (const directory of [...pathValue.split(separator), ...(searchManaged ? managed.filter(Boolean) : [])]) {
+  for (const entry of [...pathValue.split(separator), ...(searchManaged ? managed.filter(Boolean) : [])]) {
+    // Windows reads a PATH entry written between quotes without them.
+    const directory = platform === 'win32' && /^".*"$/.test(entry) ? entry.slice(1, -1) : entry;
     if (!directory || directory === '.' || !path.isAbsolute(directory)) continue;
     const real = await realpath(directory).catch(() => null);
     if (!real) continue;

@@ -282,7 +282,7 @@ not held for its usage limit and not already fallen back from in this review.
 | --- | --- | --- |
 | Antigravity | `agy usage --json`, the command that is already its sign-in probe | The weekly and 5-hour buckets of the model group that lists the review's model |
 | Claude Code | One usage request to a `claude -p` session, with no prompt | The 5-hour and weekly windows that apply to every model |
-| Codex | One rate-limit request to `codex app-server` | The two windows of its general limit |
+| Codex | One rate-limit request to `codex app-server` | The two windows of its general limit (the one named `codex`) |
 
 No model is called and no allowance is spent; no token is read and Sentinel
 calls no provider endpoint itself. From 1.24.0 every process a provider
@@ -294,10 +294,13 @@ provider as not installed and `status --allowance` shows no reading for it.
 The search is the system's own, less the working directory: the
 variable `PATH` as the system reads it (whatever its letter case on Windows,
 that exact name elsewhere), its absolute folders in order, a file the user
-may execute. A relative entry of `PATH` is not searched, a folder inside the
-checkout is skipped, and so is a link whose target is inside it; what is
-started is the file itself, by its own path with every link followed, so it
-is the file that was checked. A Windows app execution alias is not taken:
+may execute. On Windows that is a `.com` or `.exe` file, whatever `PATHEXT`
+lists (a `.cmd` or `.ps1` wrapper is not a program, as the
+[installation guide](installation.md) says), and an entry written between
+quotes is read without them. A relative entry of `PATH` is not searched, a
+folder inside the checkout is skipped, and so is a link whose target is
+inside it; what is started is the path of the file itself, with every link
+followed, the one that was checked. A Windows app execution alias is not taken:
 its target cannot be read. `doctor`, which probes the providers and every
 account, searches once for each provider either of them probes. The request runs in the
 directory and environment of the sign-in probe before it, so both read the
@@ -313,7 +316,8 @@ whose reset is not written in a form Sentinel reads is not counted, nor is
 one whose amount is outside its range; the windows beside such a window
 still count. The forms read are seconds since the epoch, and an ISO 8601
 calendar date and time of day with a zone, in the extended format
-(`2026-01-02T03:04:05Z`) or the basic one, of a real date and time of day.
+(`2026-01-02T03:04:05Z`) or the basic one, with hours and minutes, optional
+seconds and a fraction of the seconds, of a real date and time of day.
 Any other spelling, a week or an ordinal date among them, is not read: its
 window is not counted, which leaves the preflight with less to go on and
 never with a wrong amount, and the fallback covers a provider that then runs
@@ -328,7 +332,10 @@ cleaned up stops the review, as any provider process in that state does.
 
 What is not read: a week scoped to one Claude model, any Codex limit other
 than its general one, and any Antigravity bucket other than the weekly and
-5-hour ones. A model group of Antigravity applies only when
+5-hour ones. For Antigravity the models of every role of the provider are
+looked up, a role the round does not run included: the reading is the least
+left among their groups, so it may be lower than the round needs, never
+higher. A model group of Antigravity applies only when
 its description lists the model by the same words as the configured
 identifier (`gemini-4-neon` is "Gemini 4 Neon"); any other spelling gives no
 reading. Running out of a window that is not read is the fallback's to handle.
@@ -371,21 +378,23 @@ reviewing with claude and codex.` The report, the attestation and the text
 result carry `allowance`: the floor, and for each provider the review
 considered what was left, in which window, when it resets, the account's
 label, `leftOut`, and under `passedOver` each account passed over for its
-allowance alone (low, and not held) with what it had left. Amounts are
-recorded as read, without rounding. A provider left out at the start is also a
+allowance alone (low, not held, and not the author's own) with what it had
+left. Amounts are recorded as percentages converted from what the CLI gave,
+without rounding; a window under the floor is recorded with a percentage
+under it. A provider left out at the start is also a
 `providerFallback` with `reason: "low-allowance"` and `restarted: false`.
 Nothing is held, so it has the reset its CLI reported in `resetAt` (null when
 it named none), `retryAfter` is null, and the text says `resets …`, never
 `retry after`. The top-level `reason` and times of a `providerFallback` are
 those of the first provider it lists: when several were left out at the
 start, `byProvider` gives each one's own `reason`, `resetAt` and
-`retryAfter`, and a review that restarted names those it left out at its own
-start under `alsoLeftOut`, in the same form. The GitHub comment says a
+`retryAfter`, and a review that restarted without a provider names those it
+left out at its own start under `alsoLeftOut`, in the same form. The GitHub comment says a
 provider was left out for its allowance, never how much was left.
 
-`doctor` shows the floor (`allowanceFloorPercent`), each selected provider's
-reading in `providers.availability`, and every signed-in account's in
-`accounts`. `status --allowance` shows the floor and, under `allowance`, the
+`doctor` shows the floor (`allowanceFloorPercent`), the reading of each
+selected provider that has no review accounts in `providers.availability`,
+and every signed-in account's in `accounts`. `status --allowance` shows the floor and, under `allowance`, the
 reading of each provider that has no review accounts, and each signed-in
 account's in `accounts`; plain `status` starts no process for a reading,
 only what it started before: the sign-in probe of each configured review
@@ -453,8 +462,10 @@ under the login Sentinel inherits, exactly as before. With accounts:
 - **An account that is about to run out.** An account below the allowance
   floor is passed over while another is usable: it ranks after every account
   that is not low, the author's own included, and is used only when nothing
-  else is left. The author's own account is therefore used before another
-  account that is below the floor, and the review says so. A provider is low
+  else is left. The author's own account, when it is not low itself, is
+  therefore used before another account that is below the floor, and the
+  review says so; when every account is low, one that is not the author's
+  still goes first. A provider is low
   when the account it would review with is: the first ranked, which is low
   only when no account that is neither low nor held is left. Such a provider
   is left out as the preflight describes. With `"allowanceFloorPercent": 0` no account is

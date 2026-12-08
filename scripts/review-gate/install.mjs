@@ -1289,7 +1289,9 @@ export async function gateStatus(
       ...(allowance ? {
         allowance: {
           floorPercent: allowanceFloor(installedPolicy?.config ?? {}),
-          providers: await providerAllowances(PROVIDERS.filter((provider) => !accounts?.[provider]?.length), {
+          // With an accounts file that cannot be read, a review does not
+          // start, so no inherited login is asked either.
+          providers: await providerAllowances(accounts?.error ? [] : PROVIDERS.filter((provider) => !accounts?.[provider]?.length), {
             repoRoot: context.repoRoot, config: installedPolicy?.config ?? {}, run, env: detachedWatcherEnvironment({ ...process.env }),
           }),
         },
