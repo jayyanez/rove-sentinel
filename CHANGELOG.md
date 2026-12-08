@@ -39,13 +39,14 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   with no conversion in between, so an amount equal to the floor is never low and one under it,
   however close, always is (text shows a percentage to a tenth, rounded down). A window whose
   reset is not a time that can be read for certain (seconds since the epoch, or an ISO 8601 date
-  and time with a zone, of a real calendar date) is not counted, and a reading under the floor
+  and time with a zone, of a real calendar date) is not counted; one that names no reset, or
+  the epoch itself, counts as it is; and a reading under the floor
   is cited by the window that is under it, with a percentage under the floor. A window whose reported reset has passed, when it is read or when the
   review chooses, is not counted; one that names no reset counts as it is.
 - **No reading changes nothing.** The Claude Code and Codex requests are experimental at their
-  providers. An answer that cannot be read, an amount outside its range, an error, a non-zero
-  exit or a time limit is no reading, and a provider without a reading is chosen exactly as
-  before. The one failure that is not a missing reading is a probe
+  providers. An answer that cannot be read, an error, a non-zero exit or a time limit is no
+  reading, and a provider without a reading is chosen exactly as before. A window whose amount
+  is outside its range is not counted, and the windows beside it still are. The one failure that is not a missing reading is a probe
   whose process tree could not be verifiably cleaned up: it stops the review, as any provider
   process in that state does.
 - **`allowanceFloorPercent`** (new optional key of `.rove-sentinel.json`; 10 by default, a whole

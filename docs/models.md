@@ -308,14 +308,16 @@ against what the floor leaves. So an amount equal to the floor is never low,
 and one under it, however close, always is; the percentage a reading shows
 is for people, and text rounds it down to a tenth. A window whose reported reset has passed,
 when it is read or when the review chooses, has refilled and is not counted;
-a window that names no reset counts as it is, and one whose reset is not a
-time Sentinel can read for certain (seconds since the epoch, or an ISO 8601
-date and time with a zone, of a real calendar date) is not counted. A reading under the floor is cited, in every
+a window that names no reset, or the epoch itself, counts as it is, and one
+whose reset is not a time Sentinel can read for certain (seconds since the
+epoch, or an ISO 8601 date and time with a zone, of a real calendar date) is
+not counted, nor is one whose amount is outside its range; the windows beside
+such a window still count. A reading under the floor is cited, in every
 message and record, by the window that is under it, with a percentage that
 is under the floor too. The Claude Code and Codex
 requests are experimental at their providers: an answer Sentinel cannot read,
-an amount outside its range, an error or a time limit is simply no reading,
-and a provider without a reading is chosen exactly as before. One failure is
+an error or a time limit is simply no reading, and a provider without a
+reading is chosen exactly as before. One failure is
 not a missing reading: a probe whose process tree could not be verifiably
 cleaned up stops the review, as any provider process in that state does.
 

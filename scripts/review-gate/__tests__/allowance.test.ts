@@ -203,11 +203,19 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(citedWindow(tied, 10).remainingPercent).toBeLessThan(10);
     expect(formatAllowance({ floorPercent: 10, providers: { antigravity: { ...citedWindow(tied, 10), leftOut: true } } }))
       .toBe(`Allowance left (floor 10%): antigravity 9.9% (5-hour, resets ${iso(now + 3_600_000)}), left out.`);
-    // Two windows under the floor whose percentages are the same: the one with less left in the CLI's own unit is cited.
-    const smaller = 0.09999999999999998;
-    expect(smaller * 100).toBe(hair * 100 > smaller * 100 ? smaller * 100 : hair * 100);
-    for (const [weekly, session, cited] of [[hair, smaller, '5-hour'], [smaller, hair, 'weekly']] as Array<[number, number, string]>) {
-      expect(citedWindow(antigravityAllowance(agyUsage(weekly, session), { models: ['gemini-4-neon'], now }), 10)).toMatchObject({ window: cited, remainingFraction: smaller });
+    // Two windows under the floor whose percentages are the very same number: the one
+    // with less left in the CLI's own unit is cited, whichever comes first.
+    const below = (value: number) => { const view = new DataView(new ArrayBuffer(8)); view.setFloat64(0, value); view.setBigUint64(0, view.getBigUint64(0) - 1n); return view.getFloat64(0); };
+    let larger = below(0.1);
+    while (larger * 100 !== below(larger) * 100) larger = below(larger);
+    const smaller = below(larger);
+    expect(smaller).toBeLessThan(larger);
+    expect(larger).toBeLessThan(0.1);
+    expect(smaller * 100).toBe(larger * 100);
+    for (const [weekly, session, cited] of [[larger, smaller, '5-hour'], [smaller, larger, 'weekly']] as Array<[number, number, string]>) {
+      const equal = antigravityAllowance(agyUsage(weekly, session), { models: ['gemini-4-neon'], now });
+      expect(equal.windows[0].remainingPercent).toBe(equal.windows[1].remainingPercent);
+      expect(citedWindow(equal, 10)).toMatchObject({ window: cited, remainingFraction: smaller });
     }
     expect(citedWindow(claudeAllowance(claudeUsage(95, { five_hour: { utilization: 95.00000000000001, resets_at: iso(now + 60_000) } }), { now }), 10))
       .toMatchObject({ window: '5-hour' });
@@ -248,6 +256,29 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(claudeAllowance(claudeUsage(99, { seven_day: { utilization: 99, resets_at: iso(now - 1000) } }), { now })).toBeNull();
     expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: (now - 1000) / 1000 }, secondary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: (now + DAY) / 1000 } } }, { now }))
       .toMatchObject({ window: 'weekly', remainingPercent: 80, windows: [{ window: 'weekly' }] });
+    // Every ISO 8601 date and time with a zone is read, and names the same instant however it is written.
+    const ahead = new Date(now).getUTCFullYear() + 1;
+    const instant = Date.UTC(ahead, 2, 5, 10, 30, 0);
+    for (const written of [`${ahead}-03-05T10:30:00Z`, `${ahead}-03-05T10:30Z`, `${ahead}-03-05T10:30:00.000000Z`, `${ahead}-03-05T12:30:00+02:00`,
+      `${ahead}-03-05T12:30+0200`, `${ahead}-03-05T12:30:00+02`, `${ahead}-03-05T05:00:00-05:30`, `${ahead}-03-05T10:30:00+00:00`]) {
+      const named = agyUsage(0.5, 0.6);
+      named.command.data.groups[0].buckets[0].reset_time = written;
+      expect([written, antigravityAllowance(named, { models: ['gemini-4-neon'], now }).resetAt]).toEqual([written, new Date(instant).toISOString()]);
+    }
+    const leap = agyUsage(0.5, 0.6);
+    leap.command.data.groups[0].buckets[0].reset_time = '2028-02-29T00:00:00.123456+00:00';
+    expect(antigravityAllowance(leap, { models: ['gemini-4-neon'], now }).resetAt).toBe('2028-02-29T00:00:00.123Z');
+    // An instant just after the epoch is not the epoch: it is a reset that has passed.
+    for (const justAfter of ['1970-01-01T00:00:00.0001Z', '1970-01-01T00:00:00.000000001+00:00', 0.0000001]) {
+      const after = agyUsage(0.01, 0.5);
+      after.command.data.groups[0].buckets[0].reset_time = justAfter as never;
+      expect(antigravityAllowance(after, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
+    }
+    for (const epoch of ['1970-01-01T00:00:00Z', '1970-01-01T00:00Z', '1970-01-01T00:00:00.000+00:00', '1970-01-01T02:00:00+02:00', 0]) {
+      const none = agyUsage(0.01, 0.5);
+      none.command.data.groups[0].buckets[0].reset_time = epoch as never;
+      expect(antigravityAllowance(none, { models: ['gemini-4-neon'], now })).toMatchObject({ window: 'weekly', remainingPercent: 1, resetAt: null });
+    }
     // The epoch itself is no reset: such a window counts as it is. A time before it is a reset that has passed.
     expect(antigravityAllowance(agyUsage(), { models: ['claude-opus-5-5'], now })).toMatchObject({ remainingPercent: 2, resetAt: null });
     const before = agyUsage(0.01, 0.5);
@@ -260,6 +291,7 @@ describe('an allowance read from a provider CLI answer', () => {
     const year = new Date(now).getUTCFullYear() + 1;
     for (const unreadable of ['soon', '', 'not-a-date', {}, [], true, Number.NaN, Infinity, 1e30, -1e30, '+275760-09-13T00:00:00.001Z',
       `${year}-02-30T00:00:00Z`, `${year}-13-01T00:00:00Z`, `${year}-04-31T12:00:00Z`, `${year}-01-01T24:00:00Z`, `${year}-01-01T10:61:00Z`,
+      `${year}-01-01T10:00:00+24:00`, `${year}-01-01T10:00:00+01:60`,
       `${year}-01-01`, `${year}-01-01T10:00:00`, `January 1, ${year}`, `${year}/01/01 10:00`]) {
       const odd = agyUsage(0.01, 0.5);
       odd.command.data.groups[0].buckets[0].reset_time = unreadable as never;

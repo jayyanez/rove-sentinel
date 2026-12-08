@@ -52,12 +52,14 @@ CLI's own interface.
    description lists the review's model by the same words as its identifier;
    Claude Code's 5-hour and weekly windows; the two windows of Codex's
    general limit. A window whose reported reset has passed, when it is read
-   or when the review chooses, is not counted; one that names no reset
-   counts as it is, and one whose reset is not a time that can be read for
-   certain (seconds since the epoch, or an ISO 8601 date and time with a
-   zone, of a real calendar date) is not counted. A reading under the floor
-   is cited by the window that is under it, with a percentage under it. Anything but a well-formed answer from a process that
-   exited normally is no reading, and so is an amount outside its range.
+   or when the review chooses, is not counted; one that names no reset, or
+   the epoch itself, counts as it is, and one whose reset is not a time that
+   can be read for certain (seconds since the epoch, or an ISO 8601 date and
+   time with a zone, of a real calendar date) is not counted. A reading
+   under the floor is cited by the window that is under it, with a
+   percentage under it. Anything but a well-formed answer from a process
+   that exited normally is no reading. A window whose amount is outside its
+   range is not counted, and the windows beside it still are.
 2. **Not read.** A week scoped to one Claude model (its display name cannot
    be matched to a configured identifier or alias for certain) and any Codex
    limit but the general one. Running out of one is the fallback's to handle.

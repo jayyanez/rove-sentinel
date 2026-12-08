@@ -55,21 +55,32 @@ const shown = (value) => Math.floor(value * 10) / 10;
 // "gemini-4neon" is not.
 const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
 
-const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+// An ISO 8601 date and time with a zone: seconds and their fraction are
+// optional, and an offset is +hh, +hhmm or +hh:mm.
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/;
 
 /**
- * The instant an ISO 8601 date and time with a zone names, in milliseconds,
- * or NaN. Only that one form, and only a real calendar date and clock time:
- * a parser that reads February 30 as March 2 is not asked.
+ * The instant an ISO 8601 date and time with a zone names, in milliseconds
+ * (with the fraction the text gives, so an instant just after the epoch is
+ * not the epoch), or NaN. Only a real calendar date and clock time: the
+ * instant is computed here, and no parser that reads February 30 as March 2
+ * is asked.
  */
 function isoTime(text) {
   const match = ISO_TIME.exec(text);
   if (!match) return Number.NaN;
-  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
+  const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
+  const second = Number(match[6] ?? 0);
+  const offsetHours = Number(match[9] ?? 0);
+  const offsetMinutes = Number(match[10] ?? 0);
+  // setUTCFullYear: Date.UTC reads a year under 100 as one of the 1900s.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return Number.NaN;
-  if (hour > 23 || minute > 59 || second > 59) return Number.NaN;
-  return Date.parse(text);
+  if (hour > 23 || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) return Number.NaN;
+  const fraction = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
+  const offset = (match[8] === '-' ? -1 : 1) * (offsetHours * 60 + offsetMinutes) * 60_000;
+  return date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 + fraction - offset;
 }
 
 /**
