@@ -1578,7 +1578,7 @@ async function runGateWithProviderFallback(paths, options) {
       // A provider this round left out for its allowance (1.24.0) is not
       // gone: the restart reads the allowances again and reviews with it when
       // the provider that replaced it is the one that failed.
-      const preflight = error.allowancePreflight ?? { low: [], leftOut: [], author: null };
+      const preflight = error.allowancePreflight ?? { low: [], leftOut: [], author: null, read: false };
       let remaining = [...(error.providerSelection ?? []), ...preflight.leftOut];
       if (dropped.length) {
         if (error.providerMode !== 'auto') throw error;
@@ -1594,8 +1594,9 @@ async function runGateWithProviderFallback(paths, options) {
       }
       // The restart detects its providers and reads their allowances again,
       // so when this round met a low provider the restart's own choice is
-      // not known yet, and the progress line names no provider set.
-      const rechosen = preflight.low.some((provider) => remaining.includes(provider));
+      // not known once this round read an allowance: the progress line
+      // then names no provider set.
+      const rechosen = preflight.read === true;
       // A usage limit outranks a failure of the same provider: it has a reset.
       const failureOf = (provider) => failures.find((failure) => failure.provider === provider && failure.reason === 'usage-limit')
         ?? failures.find((failure) => failure.provider === provider);
@@ -2063,25 +2064,27 @@ async function runGateWithLease({
     }
   }
   const signedInAccounts = (provider) => subscriptions?.accounts?.[provider]?.filter((account) => account.signedIn).map((account) => account.label) ?? null;
-  // A provider is low when its login is, or, with accounts, when every
-  // account this review may use is. Such a provider is left out only while
+  // A provider is low when its login is, or, with accounts, when the
+  // account it would review with is. Such a provider is left out only while
   // the review keeps, without it, a provider that is not low and not the
   // author's own (leaveOutLowAllowance): never the last provider, never the
   // last one of another family than the author's, never one an explicit
   // requirement names. A provider left out
   // is recorded as one held would be, but nothing is written: the next
   // review reads the allowance again.
-  // The account with the most left speaks for a provider with accounts.
-  const bestAccount = (provider) => accountCandidates(provider, signedInAccounts(provider))
-    .reduce((best, account) => (account.allowance && (!best || account.allowance.remainingPercent > best.allowance.remainingPercent) ? account : best), null);
+  // The account a provider would review with speaks for it: the first
+  // ranked, which is low only when no account that is neither low nor held
+  // is left.
+  const firstAccount = (provider) => accountCandidates(provider, signedInAccounts(provider))[0] ?? null;
   const providerReading = (provider) => (accountProviders.includes(provider)
-    ? bestAccount(provider)?.allowance ?? null
+    ? firstAccount(provider)?.allowance ?? null
     : allowanceReadings.providers?.[provider] ?? null);
-  const lowProvider = (provider) => {
-    if (!accountProviders.includes(provider)) return isLowAllowance(allowanceReadings.providers?.[provider], floorPercent);
-    const ranked = accountCandidates(provider, signedInAccounts(provider));
-    return ranked.length > 0 && ranked.every((account) => account.lowAllowance === true);
-  };
+  const lowProvider = (provider) => (accountProviders.includes(provider)
+    ? firstAccount(provider)?.lowAllowance === true
+    : isLowAllowance(allowanceReadings.providers?.[provider], floorPercent));
+  // Whether any CLI gave this round a reading: a restart then chooses anew.
+  const allowanceWasRead = [...Object.values(allowanceReadings.providers ?? {}),
+    ...Object.values(allowanceReadings.accounts ?? {}).flatMap((byLabel) => Object.values(byLabel))].some(Boolean);
   const lowProviders = selectedProviders.filter(lowProvider);
   // A provider this review already switched accounts for goes on with its
   // next account, as the switch announced, whatever that account has left.
@@ -2116,7 +2119,7 @@ async function runGateWithLease({
     if (ranked[0].authorOwn) {
       // With accounts passed over for their allowance, "usable" would
       // contradict the line above: none is usable above the floor.
-      progress(`No other ${provider} account is usable${passedOver.length ? ' above the allowance floor' : ''}; this review uses the author's own ${provider} account "${ranked[0].label}".`);
+      progress(`No other ${provider} account is usable${passedOver.length ? ' at or above the allowance floor' : ''}; this review uses the author's own ${provider} account "${ranked[0].label}".`);
     }
   }
   if (!dryRun && !isRestart) {
@@ -2195,7 +2198,7 @@ async function runGateWithLease({
   // being low. A provider whose CLI gave no reading is not listed.
   const amountLeft = ({ remainingPercent, window, resetAt }) => ({ remainingPercent, window, resetAt });
   const allowanceProviders = Object.fromEntries([...selectedProviders, ...allowanceChoice.leftOut].map((provider) => {
-    const account = accountSelection[provider] ?? (accountProviders.includes(provider) ? bestAccount(provider) : null);
+    const account = accountSelection[provider] ?? (accountProviders.includes(provider) ? firstAccount(provider) : null);
     const left = account ? account.allowance ?? null : providerReading(provider);
     const passedOver = accountsPassedOver[provider] ?? [];
     // Listed when its reading or an account passed over is known: a chosen
@@ -3474,7 +3477,7 @@ async function runGateWithLease({
       // round that mixed providers is not kept: the restart starts afresh.
       error.providerMode = providerMode;
       error.providerSelection = selectedProviders;
-      error.allowancePreflight = { low: lowProviders, leftOut: allowanceChoice.leftOut, author };
+      error.allowancePreflight = { low: lowProviders, leftOut: allowanceChoice.leftOut, author, read: allowanceWasRead };
       // A provider reviewing under one of the user's accounts is held per
       // account; any other per provider, as before.
       const accountLabel = (provider) => accountSelection[provider]?.label;
@@ -3505,7 +3508,7 @@ async function runGateWithLease({
       ];
       error.providerMode = providerMode;
       error.providerSelection = selectedProviders;
-      error.allowancePreflight = { low: lowProviders, leftOut: allowanceChoice.leftOut, author };
+      error.allowancePreflight = { low: lowProviders, leftOut: allowanceChoice.leftOut, author, read: allowanceWasRead };
       error.reviewIdentity = identity;
       // The exact commits and branch this round reviewed: every restart
       // reviews them again, never what HEAD or the base names by then.

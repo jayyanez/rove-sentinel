@@ -678,9 +678,9 @@ describe('gate review of the review accounts (ce97208)', () => {
     const result = await own.run();
     expect(result.accounts.claude).toEqual({ label: 'personal', authorOwn: true });
     expect(own.progress).toContain('claude account "team" has 2% of the 5-hour allowance left, below the 10% floor; this review uses "personal".');
-    expect(own.progress).toContain('No other claude account is usable above the allowance floor; this review uses the author\'s own claude account "personal".');
+    expect(own.progress).toContain('No other claude account is usable at or above the allowance floor; this review uses the author\'s own claude account "personal".');
     // The text result says the same: another account was usable, below the floor.
-    expect(formatGateResult(result)).toContain('Author\'s account: claude reviewed under the author\'s own account "personal"; no other claude account was usable above the allowance floor.');
+    expect(formatGateResult(result)).toContain('Author\'s account: claude reviewed under the author\'s own account "personal"; no other claude account was usable at or above the allowance floor.');
     expect(result.allowance.providers.claude.passedOver).toEqual([{ account: 'team', remainingPercent: 2, window: '5-hour', resetAt: null }]);
 
     // Every Claude account is low, and Codex is not: Codex reviews the Claude-authored change.
@@ -728,6 +728,24 @@ describe('gate review of the review accounts (ce97208)', () => {
     expect(progress).toContain('No other claude account is usable; this review uses the author\'s own claude account "personal".');
     expect(progress.some((line) => line.includes('allowance floor'))).toBe(false);
     expect(formatGateResult(result)).toContain('no other claude account was usable.');
+  });
+
+  it('judges a provider by the account it would review with, not by one held in reserve', async () => {
+    const left = (remainingPercent: number) => ({ window: 'weekly', remainingPercent, resetAt: null, windows: [{ window: 'weekly', remainingPercent, resetAt: null }] });
+    // "personal" is low and free; "team" has plenty and is held for a failure, so it ranks last.
+    const { run, progress, paths, calls } = await review({
+      author: 'human', accounts: configured(['personal', 'team']),
+      allowance: { accounts: { claude: { personal: left(3), team: left(90) } }, providers: { codex: left(96) } },
+      shardReviewer: async (call: Call) => reviewed(call),
+    });
+    await recordAccountHolds(paths, [{ provider: 'claude', label: 'team', reason: 'provider-failure', message: 'failed twice' }]);
+    const result = await run();
+    // Claude would review under the low account: it is low, and Codex can carry a person's change.
+    expect(result.providerSelection).toEqual(['codex']);
+    expect(result.providerFallback).toMatchObject({ dropped: ['claude'], reason: 'low-allowance', restarted: false });
+    expect(result.allowance.providers.claude).toEqual({ account: 'personal', remainingPercent: 3, window: 'weekly', resetAt: null, leftOut: true });
+    expect(progress.some((line) => line.startsWith('claude left out of this review: 3% of its weekly allowance left'))).toBe(true);
+    expect(calls.every((call) => call.provider === 'codex')).toBe(true);
   });
 
   it('names the accounts passed over when the chosen one has no reading', async () => {

@@ -389,7 +389,7 @@ export function formatAccounts(result) {
       // with what it had left in the allowance line (1.24.0).
       const passedOver = isObject(result?.allowance?.providers) && Object.hasOwn(result.allowance.providers, provider)
         && Array.isArray(result.allowance.providers[provider]?.passedOver) && result.allowance.providers[provider].passedOver.length > 0;
-      lines.push(`Author's account: ${provider} reviewed under the author's own account "${account.label}"; no other ${provider} account was usable${passedOver ? ' above the allowance floor' : ''}.`);
+      lines.push(`Author's account: ${provider} reviewed under the author's own account "${account.label}"; no other ${provider} account was usable${passedOver ? ' at or above the allowance floor' : ''}.`);
     }
   }
   return lines;

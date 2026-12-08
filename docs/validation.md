@@ -17,14 +17,17 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   model no group lists, an answer of another shape, an error answer, a non-zero exit (after a
   well-formed answer too), a time limit and a missing program; no reading for a negative use or
   a fraction outside 0 to 1, a window used past its whole read as spent, and an amount just
-  under the floor, however close, compared as it is and never shown as having reached it.
+  under the floor, however close, low and never shown as having reached it, and an amount
+  equal to the floor never low whatever its percentage is in binary (a fraction of 0.29 at a
+  floor of 29), each window being compared in the unit its CLI gave.
 - **The requests:** the exact `claude -p` arguments (`--safe-mode`, `--no-session-persistence`,
   `--strict-mcp-config`, stream-json both ways) with only the usage control request on standard
   input; the `codex app-server` request sequence with its input kept open only until the
   numbered answer or error arrives; each in the sign-in probe's directory; the provider's
   program resolved on `PATH` alone with the real resolver, never from the working directory
-  even when `PATH` lists it, never from a package manager's folder that is not on `PATH`, never
-  a file the user may not execute, and no process at all when `PATH` has none; one resolved
+  even when `PATH` lists it, never through a link that points into it, never from a package
+  manager's folder that is not on `PATH`, never a file the user may not execute, with `PATH`
+  read as the system does on each platform, and no process at all when `PATH` has none; one resolved
   program for a provider's version, sign-in probe and read, for the inherited login and for
   each review account, a provider with none reported as not installed; Antigravity's answer reused
   from the sign-in probe, within the read's output bound, so `agy usage --json` runs once; and
@@ -39,7 +42,8 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
 - **The floor and the choice:** `allowanceFloorPercent` validation (0 to 90, omitted stays
   omitted); low only below the floor, never without a reading, never at 0; the leave-out rule
   for every requirement and author family, nobody left out for an author label the charter
-  routes, and a low provider the review keeps neither left out nor what lets another be;
+  routes, a low provider the review keeps neither left out nor what lets another be nor one
+  of the two `both` needs, and a provider judged by the account it would review with;
   account ranking (most left first, no reading after a reading, low after the author's
   own and before a failure hold, a usage limit never, and the rotation alone at a floor of 0).
 - **The gate, with injected providers and readings:** a Claude-authored change whose
@@ -60,10 +64,11 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   and the reason and no amount or account; no hold is written.
 - **`doctor` and `status --allowance`:** readings per provider and per signed-in account (each
   asked once, those of a provider the requirement leaves out included), null when a CLI gives
-  none, no reading for a login a review would not accept (signed out, an API key), and no
-  provider process for a status that did not ask.
+  none, no reading for a login a review would not accept (signed out, an API key), a window
+  that reset while its CLI was answering not counted, and no process for a reading in a status
+  that did not ask (none at all when no review account is configured).
 
-1,305 deterministic tests passed in 44 files on Windows on the development host, and
+1,308 deterministic tests passed in 44 files on Windows on the development host, and
 `pnpm verify:package` passed (`rove-sentinel@1.24.0`).
 
 Live on Windows against Antigravity CLI `1.5.25` and `1.5.26`, Claude Code `2.1.337` and Codex

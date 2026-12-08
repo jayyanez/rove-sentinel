@@ -99,6 +99,13 @@ export async function resolveExecutable(name, {
       const info = await stat(candidate).catch(() => null);
       if (info?.isFile()) {
         if (executable && platform !== 'win32' && !await access(candidate, constants.X_OK).then(() => true, () => false)) continue;
+        // A link in a PATH folder may point into an excluded folder: the
+        // file that would run is what must be outside it.
+        if (excluded.length) {
+          const target = await realpath(candidate).catch(() => null);
+          const comparableTarget = target === null ? null : platform === 'win32' ? target.toLowerCase() : target;
+          if (comparableTarget === null || excluded.some((root) => comparableTarget.startsWith(`${root}${path.sep}`))) continue;
+        }
         return candidate;
       }
       // A Windows app execution alias (winget in WindowsApps) cannot be

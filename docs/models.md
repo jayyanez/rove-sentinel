@@ -289,11 +289,20 @@ calls no provider endpoint itself. From 1.24.0 every process a provider
 detection starts for one provider (its version, its sign-in probe and this
 request, in a review, in `doctor` and in `status`) is one program, resolved
 once on `PATH` alone: an absolute path, never a file in the checkout, and
-none when `PATH` has none, in which case the provider is reported as not
-installed. The request runs in the directory and environment of the sign-in
-probe before it, so both read the same login. A reading is the window with
-the least left, compared exactly as the CLI gave it; text shows amounts to a
-tenth of a percent, rounded down. A window whose reported reset has passed,
+none when `PATH` has none, in which case a review and `doctor` report the
+provider as not installed and `status --allowance` shows no reading for it.
+The search is the system's own, less the working directory: the
+variable `PATH` as the system reads it (whatever its letter case on Windows,
+that exact name elsewhere), its absolute folders in order, a file the user
+may execute. A relative entry of `PATH` is not searched, a folder inside the
+checkout is skipped, and so is a link whose target is inside it. The request runs in the
+directory and environment of the sign-in probe before it, so both read the
+same login. A reading is the window with the least left. Each window is
+compared with the floor in the unit its CLI gave, with no conversion in
+between: a fraction left against the floor as a fraction, a share used
+against what the floor leaves. So an amount equal to the floor is never low,
+and one under it, however close, always is; the percentage a reading shows
+is for people, and text rounds it down to a tenth. A window whose reported reset has passed,
 when it is read or when the review chooses, has refilled and is not counted;
 a window that names no reset counts as it is. The Claude Code and Codex
 requests are experimental at their providers: an answer Sentinel cannot read,
@@ -314,7 +323,7 @@ A reading below the floor, `allowanceFloorPercent` in `.rove-sentinel.json`
 
 - **A low provider is left out under `auto`** when the providers that are not
   low still give the review one other than the author's own family, and
-  under `both` when two providers remain as well. A Claude-authored change
+  under `both` when two providers that are not low remain as well. A Claude-authored change
   whose Antigravity allowance is low is reviewed with Codex from the start.
   If Codex is not available either, Antigravity still reviews: Sentinel does
   not leave Claude to review its own change alone to save an allowance, and
@@ -332,7 +341,7 @@ A reading below the floor, `allowanceFloorPercent` in `.rove-sentinel.json`
   left out for its allowance is not gone: the review restarts while one of
   those could review, and such a provider reviews after all when the review
   would otherwise have no provider of another family than the author's, or
-  none. When the failed round met a low provider, its progress line says
+  none. When the failed round read any allowance, its progress line says
   `restarting this review without codex: its providers are detected and
   chosen again, by the allowance each has left`, and names no provider set.
 - **Nothing is held.** The next review asks again, so an allowance that was
@@ -430,19 +439,21 @@ under the login Sentinel inherits, exactly as before. With accounts:
   floor is passed over while another is usable: it ranks after every account
   that is not low, the author's own included, and is used only when nothing
   else is left. The author's own account is therefore used before another
-  account that is below the floor, and the review says so. When every
-  account of a provider is low, the provider itself is low, and is left out
-  as the preflight describes. With `"allowanceFloorPercent": 0` no account is
+  account that is below the floor, and the review says so. A provider is low
+  when the account it would review with is: the first ranked, which is low
+  only when no account that is neither low nor held is left. Such a provider
+  is left out as the preflight describes. With `"allowanceFloorPercent": 0` no account is
   low and the order is the rotation alone.
 - **The author's own account, last.** When no other account of that
-  provider is usable, or none is usable above the allowance floor, the review
-  uses the author's own, and the progress, the report, the attestation and
-  the text result say so, and which of the two it was.
+  provider is usable, or none is usable at or above the allowance floor, the
+  review uses the author's own, and the progress, the report, the attestation
+  and the text result say so, and which of the two it was.
 - **A switch of accounts is kept.** Once a review has switched accounts for a
   provider, it goes on with that provider's next account whatever that
   account has left: the provider is not left out for its allowance in the
   restart the switch announced. If that account is low the provider is still
-  low, so it is not what lets another low provider be left out.
+  low, so it is not what lets another low provider be left out, nor one of
+  the two that `both` needs.
 - **Holds and restarts per account.** An account that reports its usage limit,
   or whose work fails the round after its retry, is held as a provider would
   be, and the review restarts from scratch with the provider's next account,

@@ -45,8 +45,10 @@ CLI's own interface.
    of each provider the requirement lets it use: of the inherited login for
    a provider without review accounts, otherwise of each account that is
    signed in, not held for its usage limit and not already fallen back from.
-   A reading is the window with the least left, compared exactly as the CLI
-   gave it, among: Antigravity's weekly and 5-hour buckets of the group whose
+   A reading is the window with the least left; each window is compared
+   with the floor in the unit its CLI gave (a fraction against the floor as
+   a fraction, a share used against what the floor leaves), so an amount
+   equal to the floor is never low. The windows are: Antigravity's weekly and 5-hour buckets of the group whose
    description lists the review's model by the same words as its identifier;
    Claude Code's 5-hour and weekly windows; the two windows of Codex's
    general limit. A window whose reported reset has passed, when it is read
@@ -67,11 +69,11 @@ CLI's own interface.
    is the rotation alone. A provider a review already switched accounts for
    goes on with its next account, whatever that has left; if that account is
    low the provider is still low, and is not what lets another be left out.
-5. **Providers.** A provider is low when its login is, or when every account
-   the review may use is. Low providers are left out, all of them or none,
+5. **Providers.** A provider is low when its login is, or when the account
+   it would review with is. Low providers are left out, all of them or none,
    only when the providers that are not low still give the review a provider
    other than the author's own family: under `auto`, and under `both` when
-   two providers remain as well. So a low provider still reviews rather than
+   two providers that are not low remain as well. So a low provider still reviews rather than
    leave the author's family to review its own change alone. Only a change
    routed by its author's family is affected (Claude, Antigravity, Codex or
    a person); for any other author label the charter names the reviewer and
@@ -110,8 +112,11 @@ CLI's own interface.
   verified is raised, as for a sign-in probe; any other failure is no reading.
 - Every process a provider detection starts for one provider (version,
   sign-in and allowance) is one program, resolved once on `PATH` alone:
-  never a file in the working directory, and none when `PATH` has none. The
-  read runs with the directory and environment of the sign-in probe.
+  never a file in the working directory or a link into it, and none when
+  `PATH` has none; a relative entry of `PATH` is not searched. The read runs
+  with the directory and environment of the sign-in probe. A reviewer
+  process is outside this guarantee: it is started by name, as before, in a
+  folder Sentinel creates.
 - The Claude Code and Codex interfaces are experimental at their providers.
   If one changes or goes away, its provider has no reading and the
   usage-limit fallback handles a provider that runs out, as before.

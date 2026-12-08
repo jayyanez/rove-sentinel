@@ -88,8 +88,12 @@ request, in a review, in `doctor` and in `status`) is one program, resolved
 once on `PATH` alone: an absolute path, never a file in the checkout, and
 none when `PATH` has none. Windows looks in the working directory first, and
 these probes run in the repository, so before 1.24.0 a file named as a
-provider's program in the checkout could be started there. The request runs
-with the directory and environment of the sign-in probe before it. The
+provider's program in the checkout could be started there. The search skips
+a folder inside the checkout and a link whose target is inside it, and does
+not search a relative entry of `PATH`. This is the detection's guarantee: a
+reviewer process is started by the provider's name, as before, in a folder
+Sentinel creates for it outside the checkout. The request runs with the
+directory and environment of the sign-in probe before it. The
 Claude Code request runs with `--safe-mode`, `--no-session-persistence` and
 `--strict-mcp-config`, so it loads no hook, MCP server or project
 customization. `status` starts these requests only with `--allowance`.

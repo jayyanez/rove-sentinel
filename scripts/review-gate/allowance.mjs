@@ -1,6 +1,6 @@
 import { LIMITS } from './constants.mjs';
 import { PROVIDERS, providerCommand, providerProfiles } from './modelSettings.mjs';
-import { antigravityEnvironment, processTreeCleanupFailureCode, runProcess } from './process.mjs';
+import { antigravityEnvironment, getEnvValue, processTreeCleanupFailureCode, runProcess } from './process.mjs';
 import { resolveExecutable } from './toolLanes.mjs';
 
 /**
@@ -31,8 +31,11 @@ import { resolveExecutable } from './toolLanes.mjs';
  *   sign-in and allowance) is one program, resolved once on PATH alone: an
  *   absolute path, never a file in the working directory, and none when PATH
  *   has none. The read runs in the sign-in probe's directory and environment.
- * - Amounts are compared exactly as the CLI gave them; only text shows them
- *   rounded down to a tenth.
+ * - A window is compared with the floor in the unit its CLI gave, with no
+ *   conversion in between: a fraction against the floor as a fraction, a
+ *   share used against what the floor leaves. So an amount equal to the
+ *   floor is never low, and one under it, however close, always is. The
+ *   percentage a reading carries is for people, and text rounds it down.
  */
 
 export const LOW_ALLOWANCE = 'low-allowance';
@@ -53,15 +56,33 @@ const shown = (value) => Math.floor(value * 10) / 10;
 const words = (text) => (typeof text === 'string' ? text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '');
 
 /**
- * A window with the reset its answer names: its ISO time when it is ahead.
- * The epoch, or no time, is no reset, and the window counts as it is. A
- * reset that has passed means the window has refilled since the amount was
- * measured: such a window is not one (null).
+ * A window from the amount its answer gives, `{ usedPercent }` or
+ * `{ remainingFraction }`, kept beside the percentage left so the floor is
+ * compared with what the CLI said (`lowWindow`), and the reset it names: its
+ * ISO time when it is ahead. No time, or the epoch itself, is no reset, and
+ * the window counts as it is. Any other time that is not ahead means the
+ * window has refilled since the amount was measured: such a window is not
+ * one (null), and neither is an amount outside its range.
  */
-function windowOf(window, remainingPercent, reset, now) {
+function windowOf(window, amount, reset, now) {
+  const remainingPercent = 'usedPercent' in amount ? leftOfUsed(amount.usedPercent) : leftOfFraction(amount.remainingFraction);
+  if (remainingPercent === null) return null;
   const ms = typeof reset === 'number' ? reset * 1000 : typeof reset === 'string' ? Date.parse(reset) : Number.NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return { window, remainingPercent, resetAt: null };
-  return ms > now ? { window, remainingPercent, resetAt: new Date(ms).toISOString() } : null;
+  if (!Number.isFinite(ms) || ms === 0) return { window, remainingPercent, resetAt: null, ...amount };
+  return ms > now ? { window, remainingPercent, resetAt: new Date(ms).toISOString(), ...amount } : null;
+}
+
+/**
+ * Whether a window is under the floor, in the unit its CLI gave: a fraction
+ * left against the floor as a fraction, a share used against what the floor
+ * leaves of the whole. A window that carries only a percentage (a test's) is
+ * compared on it.
+ */
+function lowWindow(entry, floorPercent) {
+  if (!isObject(entry)) return false;
+  if (finite(entry.remainingFraction)) return entry.remainingFraction < floorPercent / 100;
+  if (finite(entry.usedPercent)) return entry.usedPercent > 100 - floorPercent;
+  return finite(entry.remainingPercent) && entry.remainingPercent < floorPercent;
 }
 
 /**
@@ -69,7 +90,7 @@ function windowOf(window, remainingPercent, reset, now) {
  * decides. Null when no window could be read.
  */
 function reading(windows) {
-  const usable = windows.filter((entry) => entry && entry.remainingPercent !== null);
+  const usable = windows.filter(Boolean);
   return usable.length ? { ...leastLeft(usable), windows: usable } : null;
 }
 
@@ -115,9 +136,10 @@ export function antigravityAllowance(status, { models = [], now = Date.now() } =
     const listed = groupModels(group);
     if (!wanted.some((model) => listed.has(model))) continue;
     for (const bucket of group.buckets) {
-      // Only the weekly and 5-hour buckets: another kind is not read.
-      if (!isObject(bucket) || !Object.hasOwn(ANTIGRAVITY_WINDOWS, bucket.window)) continue;
-      windows.push(windowOf(ANTIGRAVITY_WINDOWS[bucket.window], leftOfFraction(bucket.remaining_fraction), bucket.reset_time, now));
+      // Only the weekly and 5-hour buckets, named by that very string:
+      // another kind, or another type of name, is not read.
+      if (!isObject(bucket) || typeof bucket.window !== 'string' || !Object.hasOwn(ANTIGRAVITY_WINDOWS, bucket.window)) continue;
+      windows.push(windowOf(ANTIGRAVITY_WINDOWS[bucket.window], { remainingFraction: bucket.remaining_fraction }, bucket.reset_time, now));
     }
   }
   return reading(windows);
@@ -133,7 +155,7 @@ export function claudeAllowance(response, { now = Date.now() } = {}) {
   if (response?.rate_limits_available !== true || !isObject(limits)) return null;
   const windows = [];
   for (const [window, entry] of [['5-hour', limits.five_hour], ['weekly', limits.seven_day]]) {
-    if (isObject(entry)) windows.push(windowOf(window, leftOfUsed(entry.utilization), entry.resets_at, now));
+    if (isObject(entry)) windows.push(windowOf(window, { usedPercent: entry.utilization }, entry.resets_at, now));
   }
   return reading(windows);
 }
@@ -149,7 +171,7 @@ export function codexAllowance(result, { now = Date.now() } = {}) {
   for (const key of ['primary', 'secondary']) {
     const entry = limits[key];
     if (!isObject(entry)) continue;
-    windows.push(windowOf(codexWindow(entry.windowDurationMins), leftOfUsed(entry.usedPercent), entry.resetsAt, now));
+    windows.push(windowOf(codexWindow(entry.windowDurationMins), { usedPercent: entry.usedPercent }, entry.resetsAt, now));
   }
   return reading(windows);
 }
@@ -164,9 +186,14 @@ export function allowanceModels(config = {}) {
   return Object.fromEntries(PROVIDERS.map((provider) => [provider, [...new Set(providerProfiles(provider, config).map((profile) => profile.model))]]));
 }
 
-/** Below the floor. No reading, or a floor of 0, is never low. */
+/**
+ * Below the floor: one of its windows is (`lowWindow`). No reading, or a
+ * floor of 0, is never low.
+ */
 export function isLowAllowance(value, floorPercent = LIMITS.allowanceFloorPercent) {
-  return isObject(value) && typeof value.remainingPercent === 'number' && floorPercent > 0 && value.remainingPercent < floorPercent;
+  if (!isObject(value) || !(floorPercent > 0)) return false;
+  const windows = Array.isArray(value.windows) && value.windows.length ? value.windows : [value];
+  return windows.some((entry) => lowWindow(entry, floorPercent));
 }
 
 /** "4% of its weekly allowance left (resets 2026-01-02T03:04:05.000Z)" */
@@ -187,8 +214,9 @@ export function describeAllowance(value) {
  * provider is left out. A provider left out is, for the review's plan, a
  * provider that is not available. `keep` names low providers that stay in
  * the review whatever the others do (one the review already switched
- * accounts for): they are never left out, and, being low, they are not the
- * provider that lets another one be left out.
+ * accounts for): they are never left out, and, being low, they neither are
+ * the provider that lets another one be left out nor count as one of the
+ * two that `both` needs.
  */
 export function leaveOutLowAllowance(mode, selected = [], low = [], { author = null, keep = [] } = {}) {
   const notLow = selected.filter((provider) => !low.includes(provider));
@@ -196,7 +224,9 @@ export function leaveOutLowAllowance(mode, selected = [], low = [], { author = n
   const remaining = selected.filter((provider) => !out.includes(provider));
   const routedByFamily = PROVIDERS.includes(author) || author === 'human';
   const independent = routedByFamily && notLow.some((provider) => provider !== author);
-  const allowed = mode === 'auto' ? independent : mode === 'both' ? independent && remaining.length >= 2 : false;
+  // Under `both` two providers that are not low must remain: one kept low
+  // does not count towards them.
+  const allowed = mode === 'auto' ? independent : mode === 'both' ? independent && notLow.length >= 2 : false;
   return out.length && allowed ? { selected: remaining, leftOut: out } : { selected, leftOut: [] };
 }
 
@@ -322,9 +352,14 @@ export function codexRateLimitsAnswer(stdout) {
  * that directory is a checkout), or null when PATH has none. An injected
  * runner (tests) is given the bare name.
  */
-export async function providerProgram(provider, { run = runProcess, env = process.env, cwd, resolve } = {}) {
+export async function providerProgram(provider, { run = runProcess, env = process.env, cwd, resolve, platform = process.platform } = {}) {
   const find = resolve ?? (run === runProcess ? resolveExecutable : async (name) => name);
-  return find(providerCommand(provider), { env, exclude: [cwd], managed: false, executable: true });
+  // The search path as the system reads it: PATH, whatever its letter case
+  // on Windows, and that exact name elsewhere.
+  const search = { PATH: getEnvValue(env, 'PATH', { platform }) ?? '' };
+  const extensions = platform === 'win32' ? getEnvValue(env, 'PATHEXT', { platform }) : undefined;
+  if (typeof extensions === 'string') search.PATHEXT = extensions;
+  return find(providerCommand(provider), { env: search, exclude: [cwd], managed: false, executable: true, platform });
 }
 
 /**
@@ -336,23 +371,25 @@ export async function providerProgram(provider, { run = runProcess, env = proces
  * could not be verified is raised, as for any provider process.
  */
 export async function readAllowance(provider, {
-  run = runProcess, env = process.env, models = [], usageStatus, now = Date.now(), cwd, resolve, program: given,
+  run = runProcess, env = process.env, models = [], usageStatus, now: fixedNow, cwd, resolve, program: given,
 } = {}) {
+  // Read once the CLI has answered: a window that reset meanwhile is not counted.
+  const clock = () => fixedNow ?? Date.now();
   const bounds = {
     cwd, timeoutMs: LIMITS.allowanceProbeTimeoutMs, maxOutputBytes: LIMITS.allowanceProbeOutputBytes, allowFailure: true,
   };
   try {
-    if (provider === 'antigravity' && usageStatus !== undefined) return antigravityAllowance(usageStatus, { models, now });
+    if (provider === 'antigravity' && usageStatus !== undefined) return antigravityAllowance(usageStatus, { models, now: clock() });
     if (!PROVIDERS.includes(provider)) return null;
     const program = given ?? await providerProgram(provider, { run, env, cwd, resolve });
     if (!program) return null;
     if (provider === 'antigravity') {
       const result = await run(program, ['usage', '--json'], { ...bounds, env: antigravityEnvironment(env) });
-      return result.code === 0 ? antigravityAllowance(JSON.parse(result.stdout), { models, now }) : null;
+      return result.code === 0 ? antigravityAllowance(JSON.parse(result.stdout), { models, now: clock() }) : null;
     }
     if (provider === 'claude') {
       const result = await run(program, [...CLAUDE_USAGE_ARGS], { ...bounds, env, input: CLAUDE_USAGE_INPUT });
-      return result.code === 0 ? claudeAllowance(claudeUsageResponse(result.stdout), { now }) : null;
+      return result.code === 0 ? claudeAllowance(claudeUsageResponse(result.stdout), { now: clock() }) : null;
     }
     if (provider === 'codex') {
       const result = await run(program, [...CODEX_USAGE_ARGS], {
@@ -362,7 +399,7 @@ export async function readAllowance(provider, {
         // The server stops at the end of its input: it is kept open until it answers.
         endInputWhen: (stdout) => codexRateLimitsAnswer(stdout) !== undefined,
       });
-      return result.code === 0 ? codexAllowance(codexRateLimitsAnswer(result.stdout), { now }) : null;
+      return result.code === 0 ? codexAllowance(codexRateLimitsAnswer(result.stdout), { now: clock() }) : null;
     }
   } catch (error) {
     if (processTreeCleanupFailureCode(error)) throw error;

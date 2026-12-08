@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -107,18 +107,20 @@ const codexOutput = (result: unknown) => `${JSON.stringify({ id: 0, result: { us
 describe('an allowance read from a provider CLI answer', () => {
   it('reads the Antigravity windows of the group that names the review model', () => {
     const left = antigravityAllowance(agyUsage(), { models: ['gemini-4-neon'], now });
+    // Each window carries the amount as the CLI gave it, beside the percentage.
     expect(left).toEqual({
-      window: 'weekly', remainingPercent: 16, resetAt: iso(now + 4 * DAY),
+      window: 'weekly', remainingPercent: 16, resetAt: iso(now + 4 * DAY), remainingFraction: 0.16,
       windows: [
-        { window: 'weekly', remainingPercent: 16, resetAt: iso(now + 4 * DAY) },
-        { window: '5-hour', remainingPercent: 100, resetAt: iso(now + 3_600_000) },
+        { window: 'weekly', remainingPercent: 16, resetAt: iso(now + 4 * DAY), remainingFraction: 0.16 },
+        { window: '5-hour', remainingPercent: 100, resetAt: iso(now + 3_600_000), remainingFraction: 1 },
       ],
     });
     // The window with the least left decides, whichever it is.
     expect(antigravityAllowance(agyUsage(0.9, 0.03), { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', remainingPercent: 3 });
     // Another group's allowance says nothing about this model; a reset that is not ahead is not a reset.
     expect(antigravityAllowance(agyUsage(), { models: ['claude-opus-5-5'], now })).toEqual({
-      window: 'weekly', remainingPercent: 2, resetAt: null, windows: [{ window: 'weekly', remainingPercent: 2, resetAt: null }],
+      window: 'weekly', remainingPercent: 2, resetAt: null, remainingFraction: 0.02,
+      windows: [{ window: 'weekly', remainingPercent: 2, resetAt: null, remainingFraction: 0.02 }],
     });
   });
 
@@ -174,6 +176,23 @@ describe('an allowance read from a provider CLI answer', () => {
     }
     expect(isLowAllowance(claudeAllowance(claudeUsage(90), { now }), 10)).toBe(false);
     expect(antigravityAllowance(agyUsage(0.165), { models: ['gemini-4-neon'], now }).remainingPercent).toBe(0.165 * 100);
+    // An amount equal to the floor is not under it, whatever its percentage is in binary:
+    // 0.29 of a window is 28.999999999999996 percent, and is not below a floor of 29.
+    const atFloor = antigravityAllowance(agyUsage(0.29), { models: ['gemini-4-neon'], now });
+    expect(atFloor.remainingPercent).toBeLessThan(29);
+    expect(atFloor).toMatchObject({ remainingFraction: 0.29 });
+    expect(isLowAllowance(atFloor, 29)).toBe(false);
+    expect(isLowAllowance(atFloor, 30)).toBe(true);
+    expect(isLowAllowance(antigravityAllowance(agyUsage(0.2899999), { models: ['gemini-4-neon'], now }), 29)).toBe(true);
+    for (const floor of [1, 7, 10, 29, 57, 58, 90]) {
+      expect(isLowAllowance(antigravityAllowance(agyUsage(floor / 100), { models: ['gemini-4-neon'], now }), floor)).toBe(false);
+      expect(isLowAllowance(claudeAllowance(claudeUsage(100 - floor), { now }), floor)).toBe(false);
+      expect(isLowAllowance(claudeAllowance(claudeUsage(100 - floor + 1e-9), { now }), floor)).toBe(true);
+      expect(isLowAllowance(codexAllowance({ rateLimits: { primary: { usedPercent: 100 - floor, windowDurationMins: 300 } } }, { now }), floor)).toBe(false);
+    }
+    // Low when any window is, whichever is reported as having the least left.
+    expect(isLowAllowance({ window: 'weekly', remainingPercent: 50, windows: [{ window: 'weekly', remainingPercent: 50 }, { window: '5-hour', usedPercent: 95, remainingPercent: 5 }] }, 10)).toBe(true);
+    expect(isLowAllowance({ window: 'weekly', remainingPercent: 5, resetAt: null }, 10)).toBe(true);
     // The window with the least left is chosen on the exact amounts: here the 5-hour one, by a hair.
     expect(antigravityAllowance(agyUsage(0.1000001, 0.1), { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour' });
     expect(antigravityAllowance(agyUsage(0.1, 0.1000001), { models: ['gemini-4-neon'], now })).toMatchObject({ window: 'weekly' });
@@ -183,6 +202,9 @@ describe('an allowance read from a provider CLI answer', () => {
     const other = agyUsage(0.6, 0.7);
     other.command.data.groups[0].buckets.push({ id: 'gemini-monthly', window: 'monthly', remaining_fraction: 0.01, reset_time: iso(now + 20 * DAY) });
     other.command.data.groups[0].buckets.push({ id: 'unnamed', remaining_fraction: 0.02, reset_time: iso(now + DAY) } as never);
+    // A name that is not the string itself is not that window, whatever it converts to.
+    other.command.data.groups[0].buckets.push({ id: 'list', window: ['weekly'], remaining_fraction: 0.001, reset_time: iso(now + DAY) } as never);
+    other.command.data.groups[0].buckets.push({ id: 'proto', window: 'constructor', remaining_fraction: 0.001, reset_time: iso(now + DAY) } as never);
     expect(antigravityAllowance(other, { models: ['gemini-4-neon'], now })).toMatchObject({
       window: 'weekly', remainingPercent: 60, windows: [{ window: 'weekly' }, { window: '5-hour' }],
     });
@@ -190,15 +212,20 @@ describe('an allowance read from a provider CLI answer', () => {
     const stale = agyUsage(0.01, 0.5);
     stale.command.data.groups[0].buckets[0].reset_time = iso(now - 60_000);
     expect(antigravityAllowance(stale, { models: ['gemini-4-neon'], now })).toEqual({
-      window: '5-hour', remainingPercent: 50, resetAt: iso(now + 3_600_000), windows: [{ window: '5-hour', remainingPercent: 50, resetAt: iso(now + 3_600_000) }],
+      window: '5-hour', remainingPercent: 50, resetAt: iso(now + 3_600_000), remainingFraction: 0.5,
+      windows: [{ window: '5-hour', remainingPercent: 50, resetAt: iso(now + 3_600_000), remainingFraction: 0.5 }],
     });
     stale.command.data.groups[0].buckets[1].reset_time = iso(now);
     expect(antigravityAllowance(stale, { models: ['gemini-4-neon'], now })).toBeNull();
     expect(claudeAllowance(claudeUsage(99, { seven_day: { utilization: 99, resets_at: iso(now - 1000) } }), { now })).toBeNull();
     expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: (now - 1000) / 1000 }, secondary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: (now + DAY) / 1000 } } }, { now }))
       .toMatchObject({ window: 'weekly', remainingPercent: 80, windows: [{ window: 'weekly' }] });
-    // The epoch is no reset: such a window counts as it is.
+    // The epoch itself is no reset: such a window counts as it is. A time before it is a reset that has passed.
     expect(antigravityAllowance(agyUsage(), { models: ['claude-opus-5-5'], now })).toMatchObject({ remainingPercent: 2, resetAt: null });
+    const before = agyUsage(0.01, 0.5);
+    before.command.data.groups[0].buckets[0].reset_time = '1969-12-31T23:59:00Z';
+    expect(antigravityAllowance(before, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
+    expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: -60 } } }, { now })).toBeNull();
   });
 
   it('counts no window whose reported reset has passed', () => {
@@ -227,8 +254,8 @@ describe('an allowance read from a provider CLI answer', () => {
 
   it('reads the Claude Code windows that apply to every model, and no model-scoped week', () => {
     const weekly = {
-      window: 'weekly', remainingPercent: 71, resetAt: iso(now + 5 * DAY),
-      windows: [{ window: 'weekly', remainingPercent: 71, resetAt: iso(now + 5 * DAY) }],
+      window: 'weekly', remainingPercent: 71, resetAt: iso(now + 5 * DAY), usedPercent: 29,
+      windows: [{ window: 'weekly', remainingPercent: 71, resetAt: iso(now + 5 * DAY), usedPercent: 29 }],
     };
     expect(claudeAllowance(claudeUsage(), { now })).toEqual(weekly);
     // The fixture's Opus week is nearly spent. It is not read, under any
@@ -250,17 +277,17 @@ describe('an allowance read from a provider CLI answer', () => {
 
   it('reads the windows of the general Codex limit', () => {
     expect(codexAllowance(codexUsage(), { now })).toEqual({
-      window: '5-hour', remainingPercent: 60, resetAt: iso(now + 3_600_000),
+      window: '5-hour', remainingPercent: 60, resetAt: iso(now + 3_600_000), usedPercent: 40,
       windows: [
-        { window: '5-hour', remainingPercent: 60, resetAt: iso(now + 3_600_000) },
-        { window: 'weekly', remainingPercent: 96, resetAt: iso(now + 2 * DAY) },
+        { window: '5-hour', remainingPercent: 60, resetAt: iso(now + 3_600_000), usedPercent: 40 },
+        { window: 'weekly', remainingPercent: 96, resetAt: iso(now + 2 * DAY), usedPercent: 4 },
       ],
     });
     expect(codexAllowance(codexUsage(100), { now })).toMatchObject({ window: 'weekly', remainingPercent: 0 });
     // No reset named (none, or the epoch): the window counts as it is.
     for (const resetsAt of [0, undefined, null]) {
       expect(codexAllowance({ rateLimits: { primary: { usedPercent: 12, windowDurationMins: 1440, resetsAt }, secondary: null } }, { now }))
-        .toEqual({ window: '1440-minute', remainingPercent: 88, resetAt: null, windows: [{ window: '1440-minute', remainingPercent: 88, resetAt: null }] });
+        .toEqual({ window: '1440-minute', remainingPercent: 88, resetAt: null, usedPercent: 12, windows: [{ window: '1440-minute', remainingPercent: 88, resetAt: null, usedPercent: 12 }] });
     }
     expect(codexAllowance({ rateLimits: { primary: null, secondary: null } }, { now })).toBeNull();
     expect(codexAllowance({}, { now })).toBeNull();
@@ -344,8 +371,10 @@ describe('the allowance floor', () => {
     ['auto', ['claude', 'codex'], ['claude', 'codex'], 'human', ['claude'], []],
     ['auto', ['claude', 'codex'], ['claude', 'codex'], 'claude', ['claude'], []],
     ['auto', ['claude', 'codex'], ['claude'], 'human', ['claude'], []],
-    ['both', ['claude', 'antigravity', 'codex'], ['claude', 'antigravity'], 'human', ['claude'], ['antigravity']],
+    // Under both, two providers that are not low must remain: the one kept does not count.
+    ['both', ['claude', 'antigravity', 'codex'], ['claude', 'antigravity'], 'human', ['claude'], []],
     ['both', ['claude', 'antigravity'], ['claude', 'antigravity'], 'human', ['claude'], []],
+    ['both', ['claude', 'antigravity', 'codex'], ['antigravity'], 'human', ['claude'], ['antigravity']],
     ['codex', ['codex'], ['codex'], 'human', ['codex'], []],
   ])('under %j with %j selected, %j low and %j kept, leaves out %j', (mode, selected, low, author, keep, leftOut) => {
     const choice = leaveOutLowAllowance(mode, selected, low, { author, keep });
@@ -466,9 +495,24 @@ describe('reading an allowance from the provider CLI', () => {
     const winget = { env: { PATH: '', PATHEXT: '.EXE', LOCALAPPDATA: managed }, platform: 'win32' };
     expect(await resolveExecutable('claude', winget)).toMatch(/claude\.exe$/);
     expect(await resolveExecutable('claude', { ...winget, managed: false })).toBeNull();
+    // A link in a PATH folder that points into the checkout is not outside it.
+    const links = await mkdtemp(path.join(os.tmpdir(), 'sentinel-allowance-links-'));
+    temporaryDirectories.push(links);
+    const linked = await symlink(path.join(checkout, file), path.join(links, file)).then(() => true, () => false);
+    if (linked) {
+      expect(await providerProgram('claude', { run: runProcess, env: pathOf(links), cwd: checkout })).toBeNull();
+      expect(await providerProgram('claude', { run: runProcess, env: pathOf(links, bin), cwd: checkout })).toBe(path.join(await real(bin), file));
+      // The same link is the program when the folder it points into is not the working directory.
+      expect(await providerProgram('claude', { run: runProcess, env: pathOf(links), cwd: bin })).toBe(path.join(await real(links), file));
+    }
     if (process.platform === 'win32') {
       expect(await providerProgram('claude', { run: runProcess, env: { ...pathOf(), LOCALAPPDATA: managed }, cwd: checkout })).toBeNull();
+      // The search path is PATH whatever its letter case, as Windows reads it.
+      expect(await providerProgram('claude', { run: runProcess, env: { pAtH: bin, PathExt: '.EXE' }, cwd: checkout })).toBe(path.join(await real(bin), file));
     } else {
+      // Off Windows the variable is PATH, exactly: another spelling is another variable.
+      expect(await providerProgram('claude', { run: runProcess, env: { Path: bin }, cwd: checkout })).toBeNull();
+      expect(await providerProgram('claude', { run: runProcess, env: { PATH: bin, Path: checkout }, cwd: checkout })).toBe(path.join(await real(bin), file));
       // A file the user may not execute is passed, as the system's own lookup passes it.
       const locked = await mkdtemp(path.join(os.tmpdir(), 'sentinel-allowance-locked-'));
       temporaryDirectories.push(locked);
@@ -486,7 +530,7 @@ describe('reading an allowance from the provider CLI', () => {
       expect(await readAllowance(provider, { run, env: { PATH: 'bin' }, cwd: checkout, models: ['gemini-4-neon'], resolve: none, now })).toBeNull();
     }
     expect(run).not.toHaveBeenCalled();
-    expect(seen[0]).toEqual(['claude', { env: { PATH: 'bin' }, exclude: [checkout], managed: false, executable: true }]);
+    expect(seen[0]).toEqual(['claude', { env: { PATH: 'bin' }, exclude: [checkout], managed: false, executable: true, platform: process.platform }]);
     // The program a resolver names is the one started.
     const found = async () => path.join(bin, file);
     expect(await readAllowance('claude', { run, env: {}, cwd: checkout, resolve: found, now })).toMatchObject({ remainingPercent: 71 });
@@ -520,6 +564,28 @@ describe('reading an allowance from the provider CLI', () => {
     expect([command, args]).toEqual(['agy', ['usage', '--json']]);
     expect(options.env.GEMINI_API_KEY).toBeUndefined();
     expect(options.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
+  });
+
+  it('counts no window that reset while the CLI was answering', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(now);
+      // The weekly window is spent and resets in a minute; the CLI takes two to answer.
+      const slow = (stdout: string) => async () => { vi.setSystemTime(now + 120_000); return ok(stdout); };
+      const claude = claudeOutput(claudeUsage(100, { seven_day: { utilization: 100, resets_at: iso(now + 60_000) } }));
+      expect(await readAllowance('claude', { run: slow(claude) })).toBeNull();
+      vi.setSystemTime(now);
+      expect(await readAllowance('claude', { run: async () => ok(claude) })).toMatchObject({ window: 'weekly', remainingPercent: 0 });
+      vi.setSystemTime(now);
+      const codex = codexOutput({ rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: (now + 60_000) / 1000 }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: (now + DAY) / 1000 } } });
+      expect(await readAllowance('codex', { run: slow(codex) })).toMatchObject({ window: 'weekly', remainingPercent: 90 });
+      vi.setSystemTime(now);
+      const agy = agyUsage(0.5, 0.01);
+      agy.command.data.groups[0].buckets[1].reset_time = iso(now + 60_000);
+      expect(await readAllowance('antigravity', { run: slow(JSON.stringify(agy)), models: ['gemini-4-neon'] })).toMatchObject({ window: 'weekly', remainingPercent: 50 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -625,6 +691,20 @@ describe('provider detection with allowance readings', () => {
     run.mockClear();
     await probeAccountSignIns('repo', accounts, { run, env, resolve });
     expect(run.mock.calls.map(([command, args]) => [command, args[0]])).toEqual([[program('claude'), 'auth']]);
+    // A detection with accounts resolves the provider once: its version check
+    // and every account's probes start that one program.
+    run.mockClear();
+    resolved.length = 0;
+    const detected = await detectSubscriptions('repo', { run, env, allowance, resolve, mode: 'claude', accounts: { claude: accounts.claude } });
+    expect(detected.selected).toEqual(['claude']);
+    expect(resolved.map(([name]) => name)).toEqual(['claude']);
+    expect(run.mock.calls.map(([command, args]) => [command, args[0]])).toEqual([[program('claude'), '--version'], [program('claude'), 'auth'], [program('claude'), '-p']]);
+    // A program the caller already resolved is the one used, with no second search.
+    run.mockClear();
+    resolved.length = 0;
+    await probeAccountSignIns('repo', { claude: accounts.claude }, { run, env, resolve, programs: { claude: program('other-claude') } });
+    expect(resolved).toEqual([]);
+    expect(run.mock.calls.map(([command]) => command)).toEqual([program('other-claude')]);
   });
 
   it('takes a sign-in answer past the bound of an allowance read for a sign-in only', async () => {

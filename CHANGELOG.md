@@ -21,16 +21,21 @@ snapshot digest, so a branch's next review after the update is a new lineage.
 - **Provider programs are started from `PATH` only.** Every process a provider detection starts
   for one provider (its version, its sign-in probe and the allowance request, in a review, in
   `doctor` and in `status`) is now one program, resolved once on `PATH` alone: an absolute path,
-  never a file in the checkout, and none when `PATH` has none, in which case the provider is
-  reported as `not installed: no … program was found on PATH`. Windows looks in the working
-  directory first, and these probes run in the repository, so until now a file named as a
-  provider's program in the checkout could be started there.
+  never a file in the checkout, and none when `PATH` has none, in which case a review and
+  `doctor` report the provider as `not installed: no … program was found on PATH` and
+  `status --allowance` shows no reading for it. Windows looks in the working directory first,
+  and these probes run in the repository, so until now a file named as a provider's program in
+  the checkout could be started there. The search reads `PATH` as the system does (any letter
+  case on Windows, that exact name elsewhere), searches its absolute folders only, and skips a
+  folder inside the checkout and a link whose target is inside it. A reviewer process is still
+  started by the provider's name, in a folder Sentinel creates for it outside the checkout.
 - **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
   review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
   which apply to every model; the two windows of Codex's general limit. A week scoped to one
   Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
-  window with the least left, compared exactly as the CLI gave it (text shows a tenth of a
-  percent, rounded down). A window whose reported reset has passed, when it is read or when the
+  window with the least left. Each window is compared with the floor in the unit its CLI gave,
+  with no conversion in between, so an amount equal to the floor is never low and one under it,
+  however close, always is (text shows a percentage to a tenth, rounded down). A window whose reported reset has passed, when it is read or when the
   review chooses, is not counted; one that names no reset counts as it is.
 - **No reading changes nothing.** The Claude Code and Codex requests are experimental at their
   providers. An answer that cannot be read, an amount outside its range, an error, a non-zero
@@ -42,7 +47,7 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   number from 0 to 90, 0 to turn the choice off). A reading below it is low.
 - **A low provider is left out from the start under `auto`** when the providers that are not
   low still give the review one other than the author's own family, and under `both` when two
-  providers remain as well. A Claude-authored change whose Antigravity allowance is low is
+  providers that are not low remain as well. A Claude-authored change whose Antigravity allowance is low is
   reviewed with Codex without a round being spent on Antigravity. A low provider still reviews
   rather than leave the author's family to review its own change alone. Only a change routed by
   its author's family is affected (Claude, Antigravity, Codex or a person): for any other
@@ -51,15 +56,14 @@ snapshot digest, so a branch's next review after the update is a new lineage.
 - **A restart chooses again.** When a provider fails a round and the review restarts without
   it, the restart detects its providers and reads their allowances afresh, and applies the same
   rule; the review restarts while a provider the failed round left out for its allowance could
-  review. Its progress line then names no provider set.
+  review. When the failed round read any allowance, its progress line names no provider set.
 - **A low review account is passed over.** Accounts are ranked by what their CLI says is left
   (most first, compared in whole percents, then least recently used); one below the floor ranks
   after every account that is not, the author's own included, and before one held for a
   failure. So the author's own account is now used before another account that is below the
-  floor, and the review says which it was. When every account of a provider is low, the
-  provider is low; a provider a review already switched accounts for goes on with its next
-  account whatever that has left, and, if that is low, is not what lets another provider be
-  left out. With a floor of 0 the order is the rotation alone, as before.
+  floor, and the review says which it was. A provider is low when the account it would review
+  with is; a provider a review already switched accounts for goes on with its next account
+  whatever that has left, and, if that is low, is not what lets another provider be left out. With a floor of 0 the order is the rotation alone, as before.
 - **Never a refusal, never a hold.** A reading only reorders accounts or leaves a provider out;
   it never refuses or fails a review, and when every provider is low the review goes on with
   them. Nothing is written to the provider or account holds: the next review asks again.

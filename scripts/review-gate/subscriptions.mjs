@@ -149,13 +149,17 @@ export async function settleEvery(promises) {
  * signed-in account also carries `allowance`: its reading, or null when its
  * CLI gave none (allowance.mjs). Every process started for a provider's
  * accounts is that provider's program, resolved once on PATH (`resolve`
- * replaces how it is found); with none on PATH no account is signed in.
+ * replaces how it is found), or the one `programs` already names for the
+ * provider; with none on PATH no account is signed in.
  */
-export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env, allowance = null, resolve } = {}) {
+export async function probeAccountSignIns(repoRoot, accounts, {
+  run = runProcess, env = process.env, allowance = null, resolve, programs = null,
+} = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const result = {};
   await settleEvery(Object.entries(accounts ?? {}).map(async ([provider, list]) => {
-    const command = await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
+    const command = programs && Object.hasOwn(programs, provider)
+      ? programs[provider] : await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
     result[provider] = await settleEvery(list.map(async (account) => {
       // A credential variable that overrides the folder would report another
       // login: the account is not counted as signed in.
@@ -226,7 +230,8 @@ export async function detectSubscriptions(repoRoot, {
       const list = accounts?.[provider];
       if (list?.length) {
         const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, {
-          run, env: safeEnv, allowance: allowance?.accounts === false ? null : allowance, resolve,
+          // The program the version check above started, for every account.
+          run, env: safeEnv, allowance: allowance?.accounts === false ? null : allowance, programs: { [provider]: command },
         }))[provider];
         accountStatus[provider] = status;
         if (!status.some((account) => account.signedIn)) {
