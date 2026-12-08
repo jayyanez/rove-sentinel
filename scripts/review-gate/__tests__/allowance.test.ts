@@ -256,7 +256,8 @@ describe('an allowance read from a provider CLI answer', () => {
     expect(claudeAllowance(claudeUsage(99, { seven_day: { utilization: 99, resets_at: iso(now - 1000) } }), { now })).toBeNull();
     expect(codexAllowance({ rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: (now - 1000) / 1000 }, secondary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: (now + DAY) / 1000 } } }, { now }))
       .toMatchObject({ window: 'weekly', remainingPercent: 80, windows: [{ window: 'weekly' }] });
-    // Every ISO 8601 date and time with a zone is read, and names the same instant however it is written.
+    // An ISO 8601 calendar date and time with a zone, in the extended or the basic format, names
+    // the same instant in each of the forms that are read. Other forms are in the list further down.
     const ahead = new Date(now).getUTCFullYear() + 1;
     const instant = Date.UTC(ahead, 2, 5, 10, 30, 0);
     for (const written of [`${ahead}-03-05T10:30:00Z`, `${ahead}-03-05T10:30Z`, `${ahead}-03-05T10:30:00.000000Z`, `${ahead}-03-05T12:30:00+02:00`,
