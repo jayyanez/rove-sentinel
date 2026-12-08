@@ -281,6 +281,27 @@ describe('an allowance read from a provider CLI answer', () => {
       expect(currentAllowance(read, now)).toMatchObject({ window: 'weekly' });
       expect(currentAllowance(read, now + 1)).toMatchObject({ window: '5-hour' });
     }
+    // The fraction is read digit by digit: however long, it is never rounded
+    // into another millisecond, another second, or away.
+    const second = new Date(now).toISOString().slice(0, 19);
+    for (const [written, recorded] of [
+      [`${second}.9999999999999999999999Z`, now + 1000],
+      [`${second}.99999999999999999999999999999999Z`, now + 1000],
+      [`${second}.0000000000000000000000001Z`, now + 1],
+      [`${second}.0009999999999999999999999Z`, now + 1],
+      [`${second}.001Z`, now + 1],
+      [`${second}.0010000000000000000000001Z`, now + 2],
+      [`${second}.5Z`, now + 500],
+    ] as Array<[string, number]>) {
+      const long = agyUsage(0.01, 0.5);
+      long.command.data.groups[0].buckets[0].reset_time = written;
+      expect([written, antigravityAllowance(long, { models: ['gemini-4-neon'], now }).resetAt]).toEqual([written, iso(recorded)]);
+    }
+    const longEpoch = agyUsage(0.01, 0.5);
+    longEpoch.command.data.groups[0].buckets[0].reset_time = '1970-01-01T00:00:00.0000000000000000000000000000000000000001Z';
+    expect(antigravityAllowance(longEpoch, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour', windows: [{ window: '5-hour' }] });
+    longEpoch.command.data.groups[0].buckets[0].reset_time = '1970-01-01T00:00:00.0000000000000000000000000000000000000000Z';
+    expect(antigravityAllowance(longEpoch, { models: ['gemini-4-neon'], now })).toMatchObject({ window: 'weekly', resetAt: null });
     const exactlyNow = agyUsage(0.01, 0.5);
     exactlyNow.command.data.groups[0].buckets[0].reset_time = iso(now);
     expect(antigravityAllowance(exactlyNow, { models: ['gemini-4-neon'], now })).toMatchObject({ window: '5-hour' });

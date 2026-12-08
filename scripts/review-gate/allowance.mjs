@@ -67,12 +67,14 @@ const ISO_EXTENDED = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:[.,]
 const ISO_BASIC = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(?:(\d{2})(?:[.,](\d+))?)?(?:Z|([+-])(\d{2})(\d{2})?)$/;
 
 /**
- * The instant such a text names: whole milliseconds since the epoch and the
- * fraction of a millisecond after them, kept apart so that an instant a
- * hair after the epoch, or after now, is not taken for it. Null for any
- * other text, or a date or time of day that does not exist; 24:00 is the
- * end of its day. The instant is computed here: no parser that reads
- * February 30 as March 2 is asked.
+ * The instant such a text names: whole milliseconds since the epoch, and
+ * whether anything of a millisecond comes after them (`fraction`, more than
+ * 0 when it does), kept apart so that an instant a hair after the epoch, or
+ * after now, is not taken for it. Both are read from the digits themselves,
+ * with no arithmetic on the fraction, so however many digits it has nothing
+ * is rounded. Null for any other text, or a date or time of day that does
+ * not exist; 24:00 is the end of its day. The instant is computed here: no
+ * parser that reads February 30 as March 2 is asked.
  */
 function isoTime(text) {
   const match = ISO_EXTENDED.exec(text) ?? ISO_BASIC.exec(text);
@@ -85,16 +87,24 @@ function isoTime(text) {
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  const fraction = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
-  const endOfDay = hour === 24 && minute === 0 && second === 0 && fraction === 0;
+  // The first three digits of the fraction are its milliseconds; any digit
+  // after them that is not 0 is a part of a millisecond more.
+  const digits = match[7] ?? '';
+  const millis = Number(`${digits}000`.slice(0, 3));
+  const more = /[1-9]/.test(digits.slice(3));
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && millis === 0 && !more;
   if ((hour > 23 && !endOfDay) || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) return null;
   const offset = (match[8] === '-' ? -1 : 1) * (offsetHours * 60 + offsetMinutes) * 60_000;
-  // Whole numbers only, so nothing is rounded away; the fraction stays apart.
-  const whole = date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 - offset + Math.floor(fraction);
-  return { whole, fraction: fraction - Math.floor(fraction) };
+  // Whole numbers only, so nothing is rounded away.
+  const whole = date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 - offset + millis;
+  return { whole, fraction: more ? 0.5 : 0 };
 }
 
-/** The same, for a number of seconds since the epoch; null outside the range of a date. */
+/**
+ * The same, for a number of seconds since the epoch; null outside the range
+ * of a date. A number carries what a double can: a part of a millisecond
+ * too small for the product to hold is not seen.
+ */
 function secondsTime(seconds) {
   const ms = seconds * 1000;
   if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
