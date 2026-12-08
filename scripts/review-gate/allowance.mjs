@@ -55,10 +55,12 @@ const shown = (value) => Math.floor(Number((value * 10).toPrecision(12))) / 10;
 // A model identifier and a listed name as their words, without case or
 // punctuation: "gemini-4-neon" and "Gemini 4 Neon" are the same words;
 // "gemini-4neon" is not. Every letter, mark and digit counts, of any script,
-// in one normal form, so a name with another letter or an accent is another
-// name however it is encoded.
+// in the canonical composed form (NFC), so a name with another letter or an
+// accent is another name however the accent is encoded. Nothing else is
+// folded: a superscript digit is not the digit, a full-width letter is not
+// the letter.
 const words = (text) => (typeof text === 'string'
-  ? text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() : '');
+  ? text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() : '');
 
 // The reset times that are read, and no other: seconds since the epoch, or
 // an ISO 8601 calendar date and time of day with a zone, in the extended

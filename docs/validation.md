@@ -9,7 +9,7 @@ Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.
   of the group whose description lists the review's model by the same words as its identifier
   (never a longer or shorter name, nor the same letters joined differently), and only from the
   usage command's own answer and under the heading the CLI writes, every letter of a name
-  and accent counting however it is encoded; Claude
+  and accent counting however the accent is encoded, and nothing else folded; Claude
   Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
   the two windows of Codex's general limit and of no limit under another name; the least-left
   window deciding on the exact

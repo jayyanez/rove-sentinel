@@ -66,10 +66,11 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   it, the restart detects its providers and reads their allowances afresh, and applies the same
   rule; the review restarts while a provider the failed round left out for its allowance could
   review. When the failed round read any allowance, its progress line names no provider set.
-- **A low review account is passed over.** Accounts are ranked by what their CLI says is left
-  (most first, compared in whole percents, then least recently used); one below the floor ranks
-  after every account that is not, the author's own included, and before one held for a
-  failure. So the author's own account is now used before another account that is below the
+- **A low review account is passed over.** An account below the floor ranks after every account
+  that is neither low nor held, the author's own included, and before one held for a failure;
+  among accounts of the same rank (free, then the author's own, then low, then held) the one its
+  CLI says has the most left goes first, compared in whole percents, then the least recently
+  used. So the author's own account is now used before another account that is below the
   floor, and the review says which it was. A provider is low when the account it would review
   with is; a provider a review already switched accounts for goes on with its next account
   whatever that has left, and, if that is low, is not what lets another provider be left out. With a floor of 0 the order is the rotation alone, as before.

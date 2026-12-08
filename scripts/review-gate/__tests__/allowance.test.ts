@@ -165,6 +165,12 @@ describe('an allowance read from a provider CLI answer', () => {
     lettered.command.data.groups[0].description = 'Models within this group: Gemini 4 Neon \u03b2, Gemini 4 Neon\u00e9';
     expect(antigravityAllowance(lettered, { models: ['gemini-4-neon'], now })).toBeNull();
     expect(antigravityAllowance(lettered, { models: ['gemini-4-neon-\u03b2'], now })).toMatchObject({ remainingPercent: 16 });
+    // Nothing but the encoding of an accent is folded: a superscript digit is not the digit,
+    // and a full-width letter is not the letter.
+    for (const other of ['Gemini ⁴ Neon', 'Gemini 4 Ｎeon', 'Gemini ４ Neon']) {
+      lettered.command.data.groups[0].description = `Models within this group: ${other}`;
+      expect([other, antigravityAllowance(lettered, { models: ['gemini-4-neon'], now })]).toEqual([other, null]);
+    }
     // An accent counts too, however it is encoded: as one letter, or as a letter and a mark after it.
     for (const accented of ['Gemini 4 Neo\u0144', 'Gemini 4 Neon\u0301']) {
       lettered.command.data.groups[0].description = `Models within this group: ${accented}`;

@@ -462,8 +462,9 @@ under the login Sentinel inherits, exactly as before. With accounts:
   all the order is the rotation alone, as before.
 - **An account that is about to run out.** An account below the allowance
   floor is passed over while another is usable: it ranks after every account
-  that is not low, the author's own included, and is used only when nothing
-  else is left. The author's own account, when it is not low itself, is
+  that is neither low nor held, the author's own included, and before one
+  held for a failure, and is used only when nothing but held accounts is
+  left. The author's own account, when it is not low itself, is
   therefore used before another account that is below the floor, and the
   review says so; when every account is low, one that is not the author's
   still goes first. A provider is low
