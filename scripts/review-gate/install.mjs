@@ -1139,9 +1139,9 @@ export async function providerAllowances(providers, { repoRoot, config = {}, run
 
 export async function gateStatus(
   // `allowance`: also ask each provider's CLI what is left of its allowance
-  // (`status --allowance`). Without it no provider process is started for a
-  // reading, so the watcher's state is reported whatever those would do: an
-  // automatic update checks an engine's health through `status`.
+  // (`status --allowance`). Without it status starts the processes it
+  // started before 1.24.0 and no other: the sign-in probe of each configured
+  // review account, and none for a reading.
   { repoRoot = process.cwd(), accountsFile, allowance = false } = {},
   {
     createContext = createGateContext,

@@ -1594,7 +1594,7 @@ async function runGateWithProviderFallback(paths, options) {
       }
       // The restart detects its providers and reads their allowances again,
       // so when this round met a low provider the restart's own choice is
-      // not known yet: the progress line then says what it chooses from.
+      // not known yet, and the progress line names no provider set.
       const rechosen = preflight.low.some((provider) => remaining.includes(provider));
       // A usage limit outranks a failure of the same provider: it has a reset.
       const failureOf = (provider) => failures.find((failure) => failure.provider === provider && failure.reason === 'usage-limit')
@@ -1629,7 +1629,7 @@ async function runGateWithProviderFallback(paths, options) {
       }
       if (dropped.length) {
         progress(rechosen
-          ? `${dropped.map(why).join('; ')}; restarting this review without ${dropped.join(' and ')}: its providers are chosen again from ${remaining.join(' and ')}, by the allowance each has left.`
+          ? `${dropped.map(why).join('; ')}; restarting this review without ${dropped.join(' and ')}: its providers are detected and chosen again, by the allowance each has left.`
           : `${dropped.map(why).join('; ')}; restarting this review with ${remaining.join(' and ')} only.`);
         const hold = holds[dropped[0]];
         providerFallback = {
@@ -2079,14 +2079,13 @@ async function runGateWithLease({
     : allowanceReadings.providers?.[provider] ?? null);
   const lowProvider = (provider) => {
     if (!accountProviders.includes(provider)) return isLowAllowance(allowanceReadings.providers?.[provider], floorPercent);
-    // A provider this review already switched accounts for goes on with its
-    // next account, as the switch announced, whatever that account has left.
-    if (switchedAccounts.has(provider)) return false;
     const ranked = accountCandidates(provider, signedInAccounts(provider));
     return ranked.length > 0 && ranked.every((account) => account.lowAllowance === true);
   };
   const lowProviders = selectedProviders.filter(lowProvider);
-  const allowanceChoice = leaveOutLowAllowance(providerMode, selectedProviders, lowProviders, { author });
+  // A provider this review already switched accounts for goes on with its
+  // next account, as the switch announced, whatever that account has left.
+  const allowanceChoice = leaveOutLowAllowance(providerMode, selectedProviders, lowProviders, { author, keep: [...switchedAccounts] });
   selectedProviders = allowanceChoice.selected;
   for (const provider of allowanceChoice.leftOut) {
     const left = providerReading(provider);
@@ -2106,17 +2105,18 @@ async function runGateWithLease({
     if (!ranked.length) throw new Error(`No configured ${provider} account is signed in and free for this review.`);
     accountSelection[provider] = ranked[0];
     accountAlternatives[provider] = ranked.slice(1).map((account) => account.label);
-    // The low accounts a better one was chosen over; they stay the last
-    // alternatives of a restart.
-    const passedOver = ranked[0].lowAllowance ? [] : ranked.slice(1).filter((account) => account.lowAllowance === true);
+    // The accounts a better one was chosen over for their allowance alone:
+    // low, and not held (a held one ranks last for its hold). They stay the
+    // last alternatives of a restart.
+    const passedOver = ranked[0].lowAllowance ? [] : ranked.slice(1).filter((account) => account.lowAllowance === true && !account.held);
     if (passedOver.length) {
       accountsPassedOver[provider] = passedOver;
       progress(`${provider} ${passedOver.map((account) => `account "${account.label}" has ${describeAllowance(account.allowance).replace(' its ', ' the ')}`).join(', ')}, below the ${floorPercent}% floor; this review uses "${ranked[0].label}".`);
     }
     if (ranked[0].authorOwn) {
-      progress(ranked.length - 1 > passedOver.length || !passedOver.length
-        ? `No other ${provider} account is usable; this review uses the author's own ${provider} account "${ranked[0].label}".`
-        : `Every other ${provider} account is below the allowance floor; this review uses the author's own ${provider} account "${ranked[0].label}".`);
+      // With accounts passed over for their allowance, "usable" would
+      // contradict the line above: none is usable above the floor.
+      progress(`No other ${provider} account is usable${passedOver.length ? ' above the allowance floor' : ''}; this review uses the author's own ${provider} account "${ranked[0].label}".`);
     }
   }
   if (!dryRun && !isRestart) {

@@ -2,7 +2,7 @@ import { antigravityEnvironment, runProcess, strictSubscriptionEnvironment, proc
 import { PROVIDERS, formatProviderMode, isExplicitProviderSubset, providerCommand, selectProviders } from './modelSettings.mjs';
 import { describeProviderHold, heldProviders } from './usageLimits.mjs';
 import { ACCOUNT_VARIABLES, accountOverrideRefusal } from './accounts.mjs';
-import { allowanceProgram, readAllowance } from './allowance.mjs';
+import { providerProgram, readAllowance } from './allowance.mjs';
 import { LIMITS } from './constants.mjs';
 
 /** The providers a requirement asks for, less any a restart dropped. */
@@ -36,9 +36,9 @@ export function providerHoldRefusal(mode, holds = {}, candidates = wantedProvide
  * `seen`, when given, receives Antigravity's usage answer (`usageStatus`):
  * its sign-in probe is the command that also reports the allowance, when the
  * answer is within the bound of an allowance read. `command` is the program
- * to start instead of the provider's bare name.
+ * to start: the one `providerProgram` resolved.
  */
-async function authError(provider, { run, repoRoot, env, seen = null, command = providerCommand(provider) }) {
+async function authError(provider, { run, repoRoot, env, seen = null, command }) {
   const args = provider === 'claude'
     ? ['auth', 'status']
     : provider === 'antigravity'
@@ -106,24 +106,28 @@ async function authError(provider, { run, repoRoot, env, seen = null, command = 
     ? null : 'Codex is not authenticated through ChatGPT.';
 }
 
+/** Why a provider cannot be probed at all: PATH has no program for it. */
+const notInstalled = (provider) => `${provider} is not installed: no ${providerCommand(provider)} program was found on PATH.`;
+
 /**
  * What a provider's inherited login has left of its allowance, or null: no
  * reading is given for a login that does not satisfy subscription
- * authentication, exactly as a review would not use it. Both the sign-in
- * check and the read start the provider's program found on PATH, never one
- * in `repoRoot`, with the same directory and environment.
+ * authentication, exactly as a review would not use it. The sign-in check
+ * and the read start the same program, resolved once on PATH, with the same
+ * directory and environment.
  */
 export async function signedInAllowance(provider, { run = runProcess, repoRoot, env = process.env, models = [], resolve } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const seen = {};
+  let command;
   try {
-    const command = await allowanceProgram(provider, { run, env: provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv, cwd: repoRoot, resolve });
+    command = await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
     if (!command || await authError(provider, { run, repoRoot, env: safeEnv, seen, command })) return null;
   } catch (error) {
     if (processTreeCleanupFailureCode(error)) throw error;
     return null;
   }
-  return readAllowance(provider, { run, env: safeEnv, cwd: repoRoot, models, usageStatus: seen.usageStatus, resolve });
+  return readAllowance(provider, { run, env: safeEnv, cwd: repoRoot, models, usageStatus: seen.usageStatus, program: command });
 }
 
 /**
@@ -143,20 +147,24 @@ export async function settleEvery(promises) {
  * that account's variable set: `{ claude: [{ label, signedIn, error? }] }`.
  * With `allowance` (`{ models }`, the review's models by provider), a
  * signed-in account also carries `allowance`: its reading, or null when its
- * CLI gave none (allowance.mjs).
+ * CLI gave none (allowance.mjs). Every process started for a provider's
+ * accounts is that provider's program, resolved once on PATH (`resolve`
+ * replaces how it is found); with none on PATH no account is signed in.
  */
-export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env, allowance = null } = {}) {
+export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess, env = process.env, allowance = null, resolve } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const result = {};
   await settleEvery(Object.entries(accounts ?? {}).map(async ([provider, list]) => {
+    const command = await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
     result[provider] = await settleEvery(list.map(async (account) => {
       // A credential variable that overrides the folder would report another
       // login: the account is not counted as signed in.
       let error = accountOverrideRefusal(provider, safeEnv);
       if (error) return { label: account.label, signedIn: false, error };
+      if (!command) return { label: account.label, signedIn: false, error: notInstalled(provider) };
       const accountEnv = { ...safeEnv, [ACCOUNT_VARIABLES[provider]]: account.folder };
       try {
-        error = await authError(provider, { run, repoRoot, env: accountEnv });
+        error = await authError(provider, { run, repoRoot, env: accountEnv, command });
       } catch (failure) {
         if (processTreeCleanupFailureCode(failure)) throw failure;
         error = `${provider} authentication check could not run.`;
@@ -165,10 +173,10 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
       return {
         label: account.label,
         signedIn: true,
-        // In the directory and environment of the sign-in probe above.
+        // The program, directory and environment of the sign-in probe above.
         ...(allowance ? {
           allowance: await readAllowance(provider, {
-            run, env: accountEnv, cwd: repoRoot, models: allowance.models?.[provider] ?? [], resolve: allowance.resolve,
+            run, env: accountEnv, cwd: repoRoot, models: allowance.models?.[provider] ?? [], program: command,
           }),
         } : {}),
       };
@@ -190,11 +198,14 @@ export async function probeAccountSignIns(repoRoot, accounts, { run = runProcess
  * available provider without accounts, and each signed-in account, carries
  * the `allowance` its CLI reported, or null (allowance.mjs); `accounts:
  * false` in it leaves the accounts unread, for a caller that reads them
- * itself, and `resolve` replaces how a provider's program is found. Detection only gathers the readings: what a review does with them
+ * itself. Every process started for one provider (version, sign-in,
+ * allowance) is one program, resolved once on PATH and never a file in
+ * `repoRoot`; a provider with none on PATH is not available. `resolve`
+ * replaces how the program is found. Detection only gathers the readings: what a review does with them
  * is the caller's.
  */
 export async function detectSubscriptions(repoRoot, {
-  mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null, allowance = null,
+  mode = 'auto', run = runProcess, env = process.env, holds = {}, exclude = [], accounts = null, allowance = null, resolve,
 } = {}) {
   const safeEnv = strictSubscriptionEnvironment(env);
   const wanted = wantedProviders(mode, exclude);
@@ -208,12 +219,14 @@ export async function detectSubscriptions(repoRoot, {
     let reading;
     try {
       const probeEnv = provider === 'antigravity' ? antigravityEnvironment(safeEnv) : safeEnv;
-      const version = await run(providerCommand(provider), ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
+      const command = await providerProgram(provider, { run, env: safeEnv, cwd: repoRoot, resolve });
+      if (!command) throw new Error(notInstalled(provider));
+      const version = await run(command, ['--version'], { cwd: repoRoot, env: probeEnv, timeoutMs: 30_000, allowFailure: true });
       if (version.code !== 0) throw new Error(`${provider} version check failed.`);
       const list = accounts?.[provider];
       if (list?.length) {
         const status = (await probeAccountSignIns(repoRoot, { [provider]: list }, {
-          run, env: safeEnv, allowance: allowance?.accounts === false ? null : allowance,
+          run, env: safeEnv, allowance: allowance?.accounts === false ? null : allowance, resolve,
         }))[provider];
         accountStatus[provider] = status;
         if (!status.some((account) => account.signedIn)) {
@@ -221,13 +234,13 @@ export async function detectSubscriptions(repoRoot, {
         }
       } else {
         const seen = {};
-        const error = await authError(provider, { run, repoRoot, env: safeEnv, seen });
+        const error = await authError(provider, { run, repoRoot, env: safeEnv, seen, command });
         if (error) throw new Error(error);
         if (allowance) {
-          // In the directory and environment of the sign-in probe above.
+          // The program, directory and environment of the sign-in probe above.
           reading = await readAllowance(provider, {
             run, env: safeEnv, cwd: repoRoot, models: allowance.models?.[provider] ?? [], usageStatus: seen.usageStatus,
-            resolve: allowance.resolve,
+            program: command,
           });
         }
       }

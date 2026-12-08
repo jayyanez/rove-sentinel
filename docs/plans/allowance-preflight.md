@@ -45,12 +45,13 @@ CLI's own interface.
    of each provider the requirement lets it use: of the inherited login for
    a provider without review accounts, otherwise of each account that is
    signed in, not held for its usage limit and not already fallen back from.
-   A reading is the window with the least left, to a tenth of a percent
-   rounded down, among: Antigravity's buckets of the group whose description
-   lists the review's model by the same words as its identifier; Claude
-   Code's 5-hour and weekly windows; the two windows of Codex's general
-   limit. A window whose reported reset has passed when the review chooses
-   is not counted. Anything but a well-formed answer from a process that
+   A reading is the window with the least left, compared exactly as the CLI
+   gave it, among: Antigravity's weekly and 5-hour buckets of the group whose
+   description lists the review's model by the same words as its identifier;
+   Claude Code's 5-hour and weekly windows; the two windows of Codex's
+   general limit. A window whose reported reset has passed, when it is read
+   or when the review chooses, is not counted; one that names no reset
+   counts as it is. Anything but a well-formed answer from a process that
    exited normally is no reading, and so is an amount outside its range.
 2. **Not read.** A week scoped to one Claude model (its display name cannot
    be matched to a configured identifier or alias for certain) and any Codex
@@ -64,7 +65,8 @@ CLI's own interface.
    first, compared in whole percents, then the least recently used. A
    usage-limit hold still keeps an account out. With a floor of 0 the order
    is the rotation alone. A provider a review already switched accounts for
-   goes on with its next account, whatever that has left.
+   goes on with its next account, whatever that has left; if that account is
+   low the provider is still low, and is not what lets another be left out.
 5. **Providers.** A provider is low when its login is, or when every account
    the review may use is. Low providers are left out, all of them or none,
    only when the providers that are not low still give the review a provider
@@ -91,10 +93,12 @@ CLI's own interface.
    The pull request comment names the provider and the reason, never an
    amount or an account. No hold is written: the next review reads the
    allowance again.
-8. **`doctor` and `status --allowance`** show the floor, the reading of each
-   provider without review accounts, and of each signed-in account. A login
-   a review would not accept has no reading. Plain `status` reads nothing:
-   an automatic update checks an engine's health through it.
+8. **`doctor` and `status --allowance`** show the floor and each signed-in
+   account's reading; `doctor` also shows the reading of each provider its
+   requirement selects, and `status --allowance` of each provider that has no
+   review accounts. A login a review would not accept has no reading. Plain
+   `status` reads nothing and starts only what it started before: the
+   sign-in probe of each configured review account.
 
 ## What it guarantees, and no more
 
@@ -104,9 +108,10 @@ CLI's own interface.
 - The read is one bounded process per provider or account, run as every
   provider process is. Only a process tree whose cleanup could not be
   verified is raised, as for a sign-in probe; any other failure is no reading.
-- The request starts the provider's program found on `PATH`, never a file in
-  the working directory, with the directory and environment of the sign-in
-  probe before it.
+- Every process a provider detection starts for one provider (version,
+  sign-in and allowance) is one program, resolved once on `PATH` alone:
+  never a file in the working directory, and none when `PATH` has none. The
+  read runs with the directory and environment of the sign-in probe.
 - The Claude Code and Codex interfaces are experimental at their providers.
   If one changes or goes away, its provider has no reading and the
   usage-limit fallback handles a provider that runs out, as before.
@@ -117,9 +122,9 @@ CLI's own interface.
 
 ## Security
 
-No credential is read or sent. Each request starts the program found on
-`PATH`, never one in the checkout (Windows looks in the working directory
-first). The Claude Code request runs with `--safe-mode`,
+No credential is read or sent. Every probe of a provider starts the program
+resolved on `PATH`, never one in the checkout (Windows looks in the working
+directory first). The Claude Code request runs with `--safe-mode`,
 `--no-session-persistence` and `--strict-mcp-config`, so no project or user
 customization, hook or MCP server is loaded for it. The readings are amounts
 of a person's own subscription: they stay in local state and local output,

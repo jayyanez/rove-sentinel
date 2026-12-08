@@ -16,19 +16,26 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   not held for its usage limit: `agy usage --json` (the command that is already Antigravity's
   sign-in probe, so it runs once), one usage request to a `claude -p` session with no prompt,
   and one rate-limit request to `codex app-server`. No model is called, no allowance is spent,
-  no credential is read and Sentinel calls no provider endpoint itself. Each request starts the
-  provider's program found on `PATH`, never a file in the checkout, in the directory and
-  environment of the sign-in probe before it.
+  no credential is read and Sentinel calls no provider endpoint itself. The request runs in the
+  directory and environment of the sign-in probe before it.
+- **Provider programs are started from `PATH` only.** Every process a provider detection starts
+  for one provider (its version, its sign-in probe and the allowance request, in a review, in
+  `doctor` and in `status`) is now one program, resolved once on `PATH` alone: an absolute path,
+  never a file in the checkout, and none when `PATH` has none, in which case the provider is
+  reported as `not installed: no … program was found on PATH`. Windows looks in the working
+  directory first, and these probes run in the repository, so until now a file named as a
+  provider's program in the checkout could be started there.
 - **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
   review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
   which apply to every model; the two windows of Codex's general limit. A week scoped to one
-  Claude model and other Codex limits are not read. A reading is the window with the least left,
-  to a tenth of a percent, rounded down; a window whose reported reset has passed when the
-  review chooses is not counted.
+  Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
+  window with the least left, compared exactly as the CLI gave it (text shows a tenth of a
+  percent, rounded down). A window whose reported reset has passed, when it is read or when the
+  review chooses, is not counted; one that names no reset counts as it is.
 - **No reading changes nothing.** The Claude Code and Codex requests are experimental at their
   providers. An answer that cannot be read, an amount outside its range, an error, a non-zero
-  exit, a time limit or a program that is not on `PATH` is no reading, and a provider without a
-  reading is chosen exactly as before. The one failure that is not a missing reading is a probe
+  exit or a time limit is no reading, and a provider without a reading is chosen exactly as
+  before. The one failure that is not a missing reading is a probe
   whose process tree could not be verifiably cleaned up: it stops the review, as any provider
   process in that state does.
 - **`allowanceFloorPercent`** (new optional key of `.rove-sentinel.json`; 10 by default, a whole
@@ -43,14 +50,16 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   or subset never changes provider.
 - **A restart chooses again.** When a provider fails a round and the review restarts without
   it, the restart detects its providers and reads their allowances afresh, and applies the same
-  rule; a provider the failed round left out for its allowance is among those it may use.
+  rule; the review restarts while a provider the failed round left out for its allowance could
+  review. Its progress line then names no provider set.
 - **A low review account is passed over.** Accounts are ranked by what their CLI says is left
   (most first, compared in whole percents, then least recently used); one below the floor ranks
   after every account that is not, the author's own included, and before one held for a
   failure. So the author's own account is now used before another account that is below the
   floor, and the review says which it was. When every account of a provider is low, the
   provider is low; a provider a review already switched accounts for goes on with its next
-  account whatever that has left. With a floor of 0 the order is the rotation alone, as before.
+  account whatever that has left, and, if that is low, is not what lets another provider be
+  left out. With a floor of 0 the order is the rotation alone, as before.
 - **Never a refusal, never a hold.** A reading only reorders accounts or leaves a provider out;
   it never refuses or fails a review, and when every provider is low the review goes on with
   them. Nothing is written to the provider or account holds: the next review asks again.
@@ -60,7 +69,7 @@ snapshot digest, so a branch's next review after the update is a new lineage.
 - **Evidence.** Progress names what was passed over and what it had left. Reports,
   attestations and text results carry `allowance` (the floor, and per provider what was left,
   in which window, its reset, the account's label, `leftOut`, and the accounts `passedOver` for
-  being low with what each had left). A provider left out at the start is a `providerFallback`
+  their allowance alone, with what each had left). A provider left out at the start is a `providerFallback`
   with the new `reason: "low-allowance"` and `restarted: false`; it holds nothing, so it has the
   reset its CLI reported in `resetAt`, when it named one, and a null `retryAfter`. When several
   providers were left out at the start, `byProvider` gives each one's reason and time; a
@@ -70,8 +79,9 @@ snapshot digest, so a branch's next review after the update is a new lineage.
   provider's reading in `providers.availability`, and every signed-in account's in `accounts`.
   `status --allowance` shows the floor and, under `allowance`, the reading of each provider
   that has no review accounts, and each signed-in account's in `accounts`. A login a review
-  would not accept (signed out, an API key) has no reading. Plain `status` starts no provider
-  process for a reading, so what it reports of the watcher does not depend on one.
+  would not accept (signed out, an API key) has no reading. Plain `status` starts no process
+  for a reading: only what it started before, the sign-in probe of each configured review
+  account.
 - **Process runner.** `runProcess` can keep a process's standard input open until its output is
   accepted (`endInputWhen`), for a server that stops at the end of its input before it answers;
   the time limit and the process-tree cleanup are unchanged.

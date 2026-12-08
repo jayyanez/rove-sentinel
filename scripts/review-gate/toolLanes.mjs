@@ -1,5 +1,5 @@
 import { access, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile, lstat } from 'node:fs/promises';
-import { realpath as realpathCallback } from 'node:fs';
+import { constants, realpath as realpathCallback } from 'node:fs';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -62,9 +62,13 @@ export function checkoutRelative(file, checkout) {
  * checkout (1.13.0). Windows looks in the current directory first, so a bare
  * `ruff` launched with the checkout as its working directory would run a
  * `ruff.exe` committed in the branch. A name with a path separator is a path
- * the caller chose and is returned as it is.
+ * the caller chose and is returned as it is. `managed: false` searches PATH
+ * alone, without the package managers' folders; `executable: true` skips, off
+ * Windows, a file the user may not execute, as the system's own lookup does.
  */
-export async function resolveExecutable(name, { env = process.env, exclude = [], platform = process.platform } = {}) {
+export async function resolveExecutable(name, {
+  env = process.env, exclude = [], platform = process.platform, managed: searchManaged = true, executable = false,
+} = {}) {
   if (/[\\/]/.test(name)) return name;
   const pathValue = env.PATH ?? env.Path ?? env.path ?? '';
   const separator = platform === 'win32' ? ';' : ':';
@@ -84,7 +88,7 @@ export async function resolveExecutable(name, { env = process.env, exclude = [],
     ? [env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links') : null,
       env.ProgramFiles ? path.join(env.ProgramFiles, 'WinGet', 'Links') : null]
     : platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [];
-  for (const directory of [...pathValue.split(separator), ...managed.filter(Boolean)]) {
+  for (const directory of [...pathValue.split(separator), ...(searchManaged ? managed.filter(Boolean) : [])]) {
     if (!directory || directory === '.' || !path.isAbsolute(directory)) continue;
     const real = await realpath(directory).catch(() => null);
     if (!real) continue;
@@ -93,7 +97,10 @@ export async function resolveExecutable(name, { env = process.env, exclude = [],
     for (const extension of extensions) {
       const candidate = path.join(real, platform === 'win32' && name.toLowerCase().endsWith(extension) ? name : `${name}${extension}`);
       const info = await stat(candidate).catch(() => null);
-      if (info?.isFile()) return candidate;
+      if (info?.isFile()) {
+        if (executable && platform !== 'win32' && !await access(candidate, constants.X_OK).then(() => true, () => false)) continue;
+        return candidate;
+      }
       // A Windows app execution alias (winget in WindowsApps) cannot be
       // stat'ed, but it is listed in its directory and starts normally.
       if (!info && platform === 'win32' && /[\\/]windowsapps$/i.test(real)) {
