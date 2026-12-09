@@ -5,10 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CHARTER_VERSION, GATE_VERSION, LIMITS, TASK_PREFIX } from './constants.mjs';
-import { detectSubscriptions, probeAccountSignIns, settleEvery } from './subscriptions.mjs';
+import { detectSubscriptions, probeAccountSignIns, settleEvery, signedInAllowance } from './subscriptions.mjs';
 import { ACCOUNTS_FILE_VARIABLE, loadAccounts, readAccountState } from './accounts.mjs';
 import { readProviderHolds } from './usageLimits.mjs';
-import { modelSettings, validateModelClients } from './modelSettings.mjs';
+import { allowanceFloor, allowanceModels, programResolver, resolveOnce } from './allowance.mjs';
+import { PROVIDERS, modelSettings, validateModelClients } from './modelSettings.mjs';
 import { readReviewPolicy, reviewPolicySnapshot } from './context.mjs';
 import { detachedWatcherEnvironment, startDaemonDetached } from './daemon.mjs';
 import { createGateContext } from './gate.mjs';
@@ -376,7 +377,8 @@ async function currentHooksPath(repoRoot) {
 
 export async function verifyPrerequisites(
   repoRoot,
-  { run = runProcess, env: sourceEnvironment = process.env, config = {}, accounts = null } = {},
+  // `resolve`: test seam for how a provider's program is found.
+  { run = runProcess, env: sourceEnvironment = process.env, config = {}, accounts = null, resolve } = {},
 ) {
   const env = detachedWatcherEnvironment(sourceEnvironment);
   const probe = async (label, command, args) => {
@@ -392,20 +394,31 @@ export async function verifyPrerequisites(
     }
     return (result.stdout || result.stderr).split(/\r?\n/).find(Boolean) || 'available';
   };
+  // One search per provider for both detections below, made when the first
+  // of them asks: the provider probe and the probe of every account start
+  // the same file, and a provider neither probes is not searched for.
+  const findOnce = resolveOnce(resolve ?? programResolver(run));
   // Every probe is awaited before one's failure is raised: a process-tree
   // cleanup failure never leaves a sibling probe running unseen.
   const [subscriptions, git, gh, accountSignIns] = await settleEvery([
-    detectSubscriptions(repoRoot, { mode: config.providers ?? 'auto', run, env, ...(accounts ? { accounts } : {}) }),
+    // With what each selected provider's CLI says is left of its allowance
+    // (1.24.0): doctor shows what the next review would read. The accounts
+    // are read once, by the probe of every account below.
+    detectSubscriptions(repoRoot, {
+      mode: config.providers ?? 'auto', run, env, ...(accounts ? { accounts } : {}), allowance: { models: allowanceModels(config), accounts: false },
+      resolve: findOnce,
+    }),
     probe('Git version check', 'git', ['--version']),
     probe('GitHub CLI authentication check', 'gh', ['auth', 'status']),
     // Every configured account, by label, the providers the requirement
     // leaves out included: the file is the user's, not the policy's.
-    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env }) : null,
+    accounts ? probeAccountSignIns(repoRoot, accounts, { run, env, allowance: { models: allowanceModels(config) }, resolve: findOnce }) : null,
   ]);
   validateModelClients(config, subscriptions);
   return {
     ...Object.fromEntries(subscriptions.selected.map((provider) => [provider, subscriptions.availability[provider].version])),
     git, gh, providers: subscriptions, models: modelSettings(config),
+    allowanceFloorPercent: allowanceFloor(config),
     ...(accountSignIns ? { accounts: accountSignIns } : {}),
   };
 }
@@ -1088,10 +1101,12 @@ export function watcherState({ running, compatible, heartbeat, lock, daemonError
 
 /**
  * The user's review accounts as `status` lists them, by label: signed in or
- * not, the live hold and the last review. Null when none are configured;
- * an unreadable accounts file is reported, never thrown.
+ * not, the live hold and the last review, and, with `allowance`
+ * (`{ models }`), what its CLI says is left of its allowance (null when it
+ * gave no reading). Null when none are configured; an unreadable accounts
+ * file is reported, never thrown.
  */
-export async function accountsStatus(context, { accountsFile, run = runProcess, load = loadAccounts } = {}) {
+export async function accountsStatus(context, { accountsFile, run = runProcess, load = loadAccounts, allowance = null } = {}) {
   let accounts;
   try {
     accounts = await load({ file: accountsFile });
@@ -1100,7 +1115,7 @@ export async function accountsStatus(context, { accountsFile, run = runProcess, 
   }
   if (!accounts) return null;
   const [signIns, state] = await settleEvery([
-    probeAccountSignIns(context.repoRoot, accounts, { run, env: detachedWatcherEnvironment({ ...process.env }) }),
+    probeAccountSignIns(context.repoRoot, accounts, { run, env: detachedWatcherEnvironment({ ...process.env }), allowance }),
     readAccountState(context.paths).catch(() => ({ holds: {}, lastUsed: {} })),
   ]);
   return Object.fromEntries(Object.entries(accounts).map(([provider, list]) => [provider, list.map((account) => {
@@ -1109,14 +1124,31 @@ export async function accountsStatus(context, { accountsFile, run = runProcess, 
       label: account.label,
       signedIn: Boolean(signIn?.signedIn),
       ...(signIn?.error ? { error: signIn.error } : {}),
+      ...(signIn && signIn.allowance !== undefined ? { allowance: signIn.allowance } : {}),
       hold: Object.hasOwn(state.holds[provider] ?? {}, account.label) ? state.holds[provider][account.label] : null,
       lastUsed: Object.hasOwn(state.lastUsed[provider] ?? {}, account.label) ? state.lastUsed[provider][account.label] : null,
     };
   })]));
 }
 
+/**
+ * What each provider without review accounts has left of its allowance, as
+ * its own CLI reports it under the inherited login: a reading, or null. A
+ * provider that is not installed, whose login a review would not accept
+ * (signed out, an API key), or that gives no answer is null.
+ */
+export async function providerAllowances(providers, { repoRoot, config = {}, run = runProcess, env = process.env, resolve } = {}) {
+  const models = allowanceModels(config);
+  const readings = await settleEvery(providers.map((provider) => signedInAllowance(provider, { run, repoRoot, env, models: models[provider], resolve })));
+  return Object.fromEntries(providers.map((provider, index) => [provider, readings[index]]));
+}
+
 export async function gateStatus(
-  { repoRoot = process.cwd(), accountsFile } = {},
+  // `allowance`: also ask each provider's CLI what is left of its allowance
+  // (`status --allowance`). Without it status starts the processes it
+  // started before 1.24.0 and no other: the sign-in probe of each configured
+  // review account, and none for a reading.
+  { repoRoot = process.cwd(), accountsFile, allowance = false } = {},
   {
     createContext = createGateContext,
     getHooksPath = currentHooksPath,
@@ -1247,7 +1279,24 @@ export async function gateStatus(
     branchOverrides,
     ...(branchOverridesError ? { branchOverridesError } : {}),
     // Review accounts, by label, when the user configured any.
-    ...await accountsStatus(context, { accountsFile, run, load: loadUserAccounts }).then((accounts) => (accounts ? { accounts } : {})),
+    ...await accountsStatus(context, {
+      accountsFile, run, load: loadUserAccounts,
+      ...(allowance ? { allowance: { models: allowanceModels(installedPolicy?.config ?? {}) } } : {}),
+    }).then(async (accounts) => ({
+      ...(accounts ? { accounts } : {}),
+      // What the next review's preflight would read (1.24.0): the floor, and
+      // each provider that has no review accounts (theirs are listed above).
+      ...(allowance ? {
+        allowance: {
+          floorPercent: allowanceFloor(installedPolicy?.config ?? {}),
+          // With an accounts file that cannot be read, a review does not
+          // start, so no inherited login is asked either.
+          providers: await providerAllowances(accounts?.error ? [] : PROVIDERS.filter((provider) => !accounts?.[provider]?.length), {
+            repoRoot: context.repoRoot, config: installedPolicy?.config ?? {}, run, env: detachedWatcherEnvironment({ ...process.env }),
+          }),
+        },
+      } : {}),
+    })),
     models: installedPolicy ? modelSettings(installedPolicy.config) : null,
     reviewTiming,
     // `local`: the hook is in Git's own hooks folder, and nothing of Sentinel

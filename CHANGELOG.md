@@ -1,5 +1,110 @@
 # Changelog
 
+## 1.24.0 — Allowance preflight: a provider or account about to run out is passed over first
+
+Until now a provider that ran out of its subscription's allowance was found out only when its
+process failed: the round was discarded and the review restarted from scratch, with the
+provider's next review account (one restart per account that fails) or, under `auto`, once
+without the provider. A review now asks each provider's own CLI how much is left before any
+reviewer starts, and chooses accordingly.
+
+As in every release that increments the engine version, upgrading refreshes the installed policy
+snapshot digest, so a branch's next review after the update is a new lineage.
+
+- **What is read, and how.** For each provider the requirement lets a review use, under the
+  inherited login or under each [review account](docs/models.md#accounts) that is signed in and
+  not held for its usage limit: `agy usage --json` (the command that is already Antigravity's
+  sign-in probe, so it runs once), one usage request to a `claude -p` session with no prompt,
+  and one rate-limit request to `codex app-server`. No model is called, no allowance is spent,
+  no credential is read and Sentinel calls no provider endpoint itself. The request runs in the
+  directory and environment of the sign-in probe before it.
+- **Provider programs are started from `PATH` only.** Every process a provider detection starts
+  for one provider (its version, its sign-in probe and the allowance request, in a review, in
+  `doctor` and in `status`) is now one program, resolved once on `PATH` alone: an absolute path,
+  never a file in the checkout, and none when `PATH` has none, in which case a review and
+  `doctor` report the provider as `not installed: no … program was found on PATH` and
+  `status --allowance` shows no reading for it. Windows looks in the working directory first,
+  and these probes run in the repository, so until now a file named as a provider's program in
+  the checkout could be started there. The search reads `PATH` as the system does (any letter
+  case on Windows, that exact name elsewhere), searches its absolute folders only, skips a
+  folder inside the checkout and a link whose target is inside it, and starts the file itself
+  with every link followed; a Windows app execution alias, whose target cannot be read, is not
+  taken. On Windows a program is a `.com` or `.exe` file whatever `PATHEXT` lists, and a quoted
+  `PATH` entry is read without its quotes. `doctor` searches once for each provider its two
+  detections probe. A reviewer process is still
+  started by the provider's name, in a folder Sentinel creates for it outside the checkout.
+- **Which windows.** Antigravity's weekly and 5-hour buckets of the model group that lists the
+  review's model by the same words as its identifier; Claude Code's 5-hour and weekly windows,
+  which apply to every model; the two windows of Codex's general limit, the one named `codex` or not named. A week scoped to one
+  Claude model, other Codex limits and other Antigravity buckets are not read. A reading is the
+  window with the least left. Each window is compared with the floor in the unit its CLI gave,
+  with no conversion in between, so an amount equal to the floor is never low and one under it,
+  however close, always is (text shows a percentage to a tenth, rounded down). A window whose
+  reset is not written in a form that is read is not counted (the forms read are seconds since
+  the epoch, and an ISO 8601 calendar date and time of day with a zone, in the extended or the
+  basic format, of a real date and time of day; a week or an ordinal date and any other
+  spelling are not); one that names no reset, or the epoch itself, counts as it is; and a reading under the floor
+  is cited by the window that is under it, with a percentage under the floor. A window whose reported reset has passed, when it is read or when the
+  review chooses, is not counted; one that names no reset counts as it is.
+- **No reading changes nothing.** The Claude Code and Codex requests are experimental at their
+  providers. An answer that cannot be read, an error, a non-zero exit or a time limit is no
+  reading, and a provider without a reading is chosen exactly as before. A window whose amount
+  is outside its range is not counted, and the windows beside it still are. The one failure that is not a missing reading is a probe
+  whose process tree could not be verifiably cleaned up: it stops the review, as any provider
+  process in that state does.
+- **`allowanceFloorPercent`** (new optional key of `.rove-sentinel.json`; 10 by default, a whole
+  number from 0 to 90, 0 to turn the choice off). A reading below it is low.
+- **A low provider is left out from the start under `auto`** when the providers that are not
+  low still give the review one other than the author's own family, and under `both` when two
+  providers that are not low remain as well. A Claude-authored change whose Antigravity allowance is low is
+  reviewed with Codex without a round being spent on Antigravity. A low provider still reviews
+  rather than leave the author's family to review its own change alone. Only a change routed by
+  its author's family is affected (Claude, Antigravity, Codex or a person): for any other
+  author label the charter names the reviewer and no provider is left out. An explicit provider
+  or subset never changes provider.
+- **A restart chooses again.** When a provider fails a round and the review restarts without
+  it, the restart detects its providers and reads their allowances afresh, and applies the same
+  rule; the review restarts while a provider the failed round left out for its allowance could
+  review. When the failed round read any allowance, its progress line names no provider set.
+- **A low review account is passed over.** An account below the floor ranks after every account
+  that is neither low nor held, the author's own included, and before one held for a failure;
+  among accounts of the same rank (free, then the author's own, then low, then held) the one its
+  CLI says has the most left goes first, compared in whole percents, then the least recently
+  used. So the author's own account is now used before another account that is below the
+  floor, and the review says which it was. A provider is low when the account it would review
+  with is; a provider a review already switched accounts for goes on with its next account
+  whatever that has left, and, if that is low, is not what lets another provider be left out. With a floor of 0 the order is the rotation alone, as before.
+- **Never a refusal, never a hold.** A reading only reorders accounts or leaves a provider out;
+  it never refuses or fails a review, and when every provider is low the review goes on with
+  them. Nothing is written to the provider or account holds: the next review asks again.
+  `gate --force` still ignores the holds, and the preflight reads the allowance as it is now. A
+  provider above the floor can still run out during a round, and the usage-limit fallback then
+  applies as before.
+- **Evidence.** Progress names what was passed over and what it had left. Reports,
+  attestations and text results carry `allowance` (the floor, and per provider what was left,
+  in which window, its reset, the account's label, `leftOut`, and the accounts `passedOver` for
+  their allowance alone, with what each had left). A provider left out at the start is a `providerFallback`
+  with the new `reason: "low-allowance"` and `restarted: false`; it holds nothing, so it has the
+  reset its CLI reported in `resetAt`, when it named one, and a null `retryAfter`. When several
+  providers were left out at the start, `byProvider` gives each one's reason and time; a
+  review that restarted without a provider names those it left out at its own start under
+  `alsoLeftOut`. The GitHub
+  comment says a provider was left out for its allowance, never an amount or an account.
+- **`doctor` and `status --allowance`.** `doctor` shows `allowanceFloorPercent`, each selected
+  provider's reading in `providers.availability`, and every signed-in account's in `accounts`.
+  `status --allowance` shows the floor and, under `allowance`, the reading of each provider
+  that has no review accounts (none when the accounts file cannot be read), and each signed-in
+  account's in `accounts`. A login a review
+  would not accept (signed out, an API key) has no reading. Plain `status` starts no process
+  for a reading: only what it started before, the sign-in probe of each configured review
+  account.
+- **Process runner.** `runProcess` can keep a process's standard input open until its output is
+  accepted (`endInputWhen`), for a server that stops at the end of its input before it answers;
+  the time limit and the process-tree cleanup are unchanged.
+
+The research, the bounds and the acceptance criteria are in the
+[plan](docs/plans/allowance-preflight.md).
+
 ## 1.23.0 — Temporary branch-scoped provider, model, and effort overrides
 
 Adds temporary CLI overrides (`--provider`, `--model`, and `--effort`) on `rove-sentinel gate`

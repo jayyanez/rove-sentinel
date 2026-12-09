@@ -57,6 +57,17 @@ allowance. Nothing was run against an account.
 
 ### Whether either CLI exposes the remaining allowance
 
+Superseded by 1.24.0: Codex's app-server request below, Claude Code's usage
+through a control request of `claude -p` (not the status line described
+below), and Antigravity's `agy usage`, are now read before a review, and
+`rankAccounts` ranks by what is left: an
+account below the allowance floor after every account that is not, the
+author's own included, and before one held for a failure; within a rank
+the most left first, compared in whole percents, before the least recently
+used. That replaces the ranking rule under "Intended
+behaviour" below. See the [allowance preflight](allowance-preflight.md).
+What follows is the research as it stood when the accounts were built.
+
 Neither offers a documented, supported, non-interactive way for another
 program to read how much of a subscription's allowance is left before it
 starts work:

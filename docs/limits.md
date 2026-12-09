@@ -1,6 +1,6 @@
 # What Sentinel accepts, and where it stops
 
-**Engine version:** 1.23.0
+**Engine version:** 1.24.0
 
 Every release updates this page. A limit or a workaround written down under an
 earlier version may no longer apply: Sentinel's limits come from the engine
@@ -28,7 +28,7 @@ needed.
 When a review still fails, read the report's own account of why
 ([troubleshooting](troubleshooting.md)) rather than a rule from memory.
 
-## Limits of 1.23.0
+## Limits of 1.24.0
 
 | Area | Limit | What happens past it |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ When a review still fails, read the report's own account of why
 | Rerun of a head whose round ended in a FAIL | Settles from that round while its report and its follow-up base's report are kept (50 reports) | No provider is selected or runs: its verdicts stand, the deferrals recorded since apply and the lanes run again. It is reviewed afresh when the round waits for native evidence, a deferral the round applied is no longer recorded, a recorded deferral follows a renamed file, a lane with hits in the round cannot run to completion, the rerun states another `--intent`, the rerun changes the temporary `--provider`/`--model`/`--effort` override, either report is pruned, or under `gate --force`; `gate --dry-run` says whether a rerun can settle; the lanes and the records are checked again when it runs |
 | Temporary PR/branch overrides (`--provider`, `--model`, `--effort`) | Scoped to `(merge-base, branch)` in local state only (80 retained records, 30 days) | Applies automatically across follow-up rounds, `git push`, and PR watcher syncs on that exact `(merge-base, branch)` for up to 30 days until the branch name or merge-base changes (for example a new branch, a branch off a newer base, or rebasing/merging the base branch into the PR) or `gate --provider auto` clears it (passing any override flag replaces the prior branch override; `--dry-run` previews without modifying state; a detached HEAD without `--branch` applies one-shot only). Installed policy guardrails still bind every override: `providers: "both"` still requires at least two providers, an explicit single-provider policy refuses switching providers, installed `maxEffort` ceilings are preserved unless `--effort` explicitly requests a higher valid effort, explicit override sets do not fall back to unrequested providers on usage limits, and model/effort/CLI checks remain fail-closed ([usage](usage.md#temporary-provider-and-model-overrides-for-a-pr)) |
 | A provider that fails a round, or reports its usage limit | One restart per review. Held out of `auto` reviews for 1 hour after a failure; until the reported reset after a usage limit (1 hour when none could be read, at most 8 days) | Under `auto` the review restarts once without it; a second failure fails closed. Under `both`, `claude`, `antigravity`, or `codex`, an active round that hits a usage limit never falls back to another provider (configured accounts of that provider still rotate first), and a recorded hold refuses new reviews whenever it leaves the requirement unsatisfied (fewer than two providers for `both`, or the named provider) until the reset |
+| Allowance preflight | A floor of 10% of a usage window by default (`allowanceFloorPercent`, a whole number from 0 to 90; 0 turns the choice off); before a review, one bounded request to the own CLI of each provider the requirement lets it use, and of each review account it may use (signed in, not held for a usage limit), with no model call. Read: Antigravity's weekly and 5-hour buckets of the group that lists the model, Claude Code's 5-hour and weekly windows, Codex's general limit; not a week scoped to one Claude model. Every process a provider detection starts is the provider's program resolved on `PATH`, never a file in the checkout | An account below the floor is passed over while another is usable, the author's own included. For a change routed by its author's family, under `auto` a provider below it is left out while a provider other than the author's own family that is not below the floor remains, and under `both` while two providers that are not low remain as well; the review says so. An explicit provider never changes, and a provider the review already switched accounts for is not left out. A reading never refuses or fails a review, nothing is held, and a provider whose CLI gives no reading is chosen as before; only a probe whose process tree could not be verifiably cleaned up stops the review. A provider above the floor can still run out during a round: the usage-limit fallback then applies as before (the provider's next account, or under `auto` one restart without it). See [allowance preflight](models.md#allowance-preflight) |
 | Local installation (`install --local`) | Its hook is in Git's own hooks folder, which Git runs only while `core.hooksPath` is unset, on a file system with hard links | `install --local` refuses while `core.hooksPath` is set or another pre-push hook is there, and preserves both; it refuses a Git directory without hard links before changing anything. See [installation](installation.md#install-without-changing-the-repository) |
 | Codex CLI for the default model | 0.170.0 or later for GPT-6.2 Sol, the default from 1.20.0 (0.159.0 for GPT-6.1 Sol) | Under `auto` or `both`, an incompatible Codex CLI is filtered out (recording its version error) when the remaining compatible providers still satisfy the requirement; otherwise the review or `doctor` refuses before model work, naming the version. No other model is chosen. Update Codex, or pin a model it supports ([models](models.md#client-compatibility)) |
 | Antigravity CLI (`agy`) | 1.5.22 or later for Gemini 4 Neon (`gemini-4-neon`) at `high` with ceiling `xhigh`, authenticated through a signed-in Google account | Under `auto` or `both`, an incompatible `agy` CLI is filtered out (recording its version error) when the remaining compatible providers still satisfy the requirement; otherwise the review or `doctor` refuses before model work. API-key-only auth is rejected. When `agy` is installed and signed in, Claude-authored and human-authored reviews default to Antigravity unless `models.codex` is explicitly configured without `models.antigravity` (or `providers` selects `codex`) ([models](models.md)) |
@@ -78,7 +79,7 @@ The exact values are in `scripts/review-gate/constants.mjs`; the
 
 ## Limits that remain
 
-These are real in 1.23.0; work within them rather than around them.
+These are real in 1.24.0; work within them rather than around them.
 
 - The 8 MiB patch bound has no setting. Measure a long branch before it
   approaches the bound. In PowerShell:

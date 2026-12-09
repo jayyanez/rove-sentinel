@@ -25,6 +25,53 @@ describe('bounded review subprocesses', () => {
     expect(result).toMatchObject({ code: 0, stdout: 'ok' });
   });
 
+  it('keeps standard input open until the output is accepted, for a server that stops at its end', async () => {
+    // Answers 150 ms after its first line, and exits at the end of its input.
+    const server = `let seen = '';
+      process.stdin.setEncoding('utf8');
+      process.stdin.on('data', (chunk) => {
+        if (seen.includes('\\n')) return;
+        seen += chunk;
+        if (seen.includes('\\n')) setTimeout(() => process.stdout.write('{"id":1,"result":"answered"}\\n'), 150);
+      });
+      process.stdin.on('end', () => process.exit(0));`;
+    const request = '{"id":1,"method":"read"}\n';
+    // Input ended at once: the server is gone before it answers.
+    expect(await runProcess(process.execPath, ['-e', server], { input: request, timeoutMs: 5_000 })).toMatchObject({ code: 0, stdout: '' });
+    const seen: string[] = [];
+    const answered = await runProcess(process.execPath, ['-e', server], {
+      input: request,
+      timeoutMs: 5_000,
+      endInputWhen: (stdout: string) => { seen.push(stdout); return stdout.includes('"id":1'); },
+    });
+    expect(answered).toMatchObject({ code: 0, stdout: '{"id":1,"result":"answered"}\n' });
+    expect(seen).toEqual(['{"id":1,"result":"answered"}\n']);
+    // An answer that arrives in pieces: the predicate is given all the output so far each time.
+    const pieces = `process.stdin.once('data', () => {
+        process.stdout.write('{"id":1,');
+        setTimeout(() => process.stdout.write('"result":"late"}\\n'), 150);
+      });
+      process.stdin.on('end', () => process.exit(0));`;
+    const grown: string[] = [];
+    const whole = await runProcess(process.execPath, ['-e', pieces], {
+      input: request,
+      timeoutMs: 5_000,
+      endInputWhen: (stdout: string) => { grown.push(stdout); return stdout.endsWith('}\n'); },
+    });
+    expect(whole).toMatchObject({ code: 0, stdout: '{"id":1,"result":"late"}\n' });
+    expect(grown.at(-1)).toBe('{"id":1,"result":"late"}\n');
+    expect(grown.length).toBeGreaterThanOrEqual(1);
+    expect(grown.every((text) => '{"id":1,"result":"late"}\n'.startsWith(text))).toBe(true);
+    // A server that never answers is ended by the time limit, as any process is.
+    await expect(runProcess(process.execPath, ['-e', 'process.stdin.resume(); setInterval(() => process.stdout.write("."), 20)'], {
+      input: request, timeoutMs: 400, endInputWhen: () => false,
+    })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    // A predicate that throws never keeps the input open.
+    expect(await runProcess(process.execPath, ['-e', 'process.stdout.write("x"); process.stdin.on("end", () => process.exit(0)); process.stdin.resume()'], {
+      input: request, timeoutMs: 5_000, endInputWhen: () => { throw new Error('cannot read'); },
+    })).toMatchObject({ code: 0, stdout: 'x' });
+  });
+
   it('fails closed when a missing command also receives standard input', async () => {
     await expect(runProcess('rove-command-that-does-not-exist', [], {
       input: 'payload',

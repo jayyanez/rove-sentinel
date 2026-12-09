@@ -1,5 +1,127 @@
 # Standalone validation record
 
+## 1.24.0 Allowance preflight — 2026-12-08
+
+Deterministic tests (`allowance.test.ts`, and additions to `reviewAccounts.test.ts`,
+`process.test.ts` and `install.test.ts`) cover:
+
+- **Readings (`allowance.mjs`):** Antigravity's weekly and 5-hour buckets, and no other kind,
+  of the group whose description lists the review's model by the same words as its identifier
+  (never a longer or shorter name, nor the same letters joined differently), and only from the
+  usage command's own answer and under the heading the CLI writes, every letter of a name
+  and accent counting however the accent is encoded, and nothing else folded; Claude
+  Code's 5-hour and weekly windows, and no model-scoped week under any spelling of the model;
+  the two windows of Codex's general limit and of no limit under another name; the least-left
+  window deciding on the exact
+  amounts; a window whose reset has passed not counted, when it is read or later, one that
+  names no reset (or the epoch itself, in any of the forms that are read) counted as it is, an ISO 8601
+  calendar date and time with a zone read as the same instant in the extended and the basic
+  format (with or without seconds, a fraction after a point or a comma, a colon in the offset,
+  24:00 as the end of a day), its fraction read digit by digit however long, an instant a
+  fraction of a millisecond after the epoch a reset that has passed and one that much ahead of
+  now a reset ahead, and a window whose reset is in
+  no form that is read (a week or an ordinal date, no zone), or no real date or time of day,
+  not counted while the windows beside it are; a reading under the floor
+  cited by the window that is under it in the CLI's own unit, and never recorded or shown as
+  having reached the floor; each CLI's answer found
+  among its output lines, a Codex answer that carries an error being one, a message with
+  neither a result nor an error not being one, and a line still arriving not read; no reading for a
+  model no group lists, an answer of another shape, an error answer, a non-zero exit (after a
+  well-formed answer too), a time limit and a missing program; no reading for a negative use or
+  a fraction outside 0 to 1, a window used past its whole read as spent, and an amount just
+  under the floor, however close, low and never shown as having reached it, and an amount
+  equal to the floor never low whatever its percentage is in binary (a fraction of 0.29 at a
+  floor of 29), each window being compared in the unit its CLI gave.
+- **The requests:** the exact `claude -p` arguments (`--safe-mode`, `--no-session-persistence`,
+  `--strict-mcp-config`, stream-json both ways) with only the usage control request on standard
+  input; the `codex app-server` request sequence with its input kept open only until the
+  numbered answer or error arrives; each in the sign-in probe's directory; the provider's
+  program resolved on `PATH` alone with the real resolver, never from the working directory
+  even when `PATH` lists it, never through a link that points into it (also directly under a
+  volume root), the file itself returned with links followed, never a Windows app execution
+  alias, a `.com` or `.exe` file on Windows whatever `PATHEXT` lists, a quoted `PATH` entry read
+  without its quotes there, never from a package
+  manager's folder that is not on `PATH`, never a file the user may not execute, with `PATH`
+  read as the system does on each platform, and no process at all when `PATH` has none; one resolved
+  program for a provider's version, sign-in probe and read, for the inherited login and for
+  each review account, a provider with none reported as not installed; Antigravity's answer reused
+  from the sign-in probe, within the read's output bound, so `agy usage --json` runs once; and
+  a process tree whose cleanup could not be verified raised, never swallowed.
+- **The process runner:** `endInputWhen` against a real child that answers after its first line
+  and exits at the end of its input (no answer when the input ends at once, the answer when it
+  is kept open), an answer that arrives in pieces, a server that never answers ended at the time limit, and a predicate that
+  throws.
+- **Detection:** nothing read unless asked; each available provider's and each signed-in
+  account's reading carried, under that account's folder only; a provider that is not signed in
+  never asked; a provider whose CLI gives no reading still available.
+- **The floor and the choice:** `allowanceFloorPercent` validation (0 to 90, omitted stays
+  omitted); low only below the floor, never without a reading, never at 0; the leave-out rule
+  for every requirement and author family, nobody left out for an author label the charter
+  routes, a low provider the review keeps neither left out nor what lets another be nor one
+  of the two `both` needs, and a provider judged by the account it would review with;
+  account ranking (most left first, no reading after a reading, low after the author's
+  own and before a failure hold, a usage limit never, and the rotation alone at a floor of 0).
+- **The gate, with injected providers and readings:** a Claude-authored change whose
+  Antigravity allowance is low reviewed with Codex from the start, with no reviewer call to
+  Antigravity; the low provider kept when only the author's family would remain, and brought
+  back when its replacement reaches its usage limit; a restart with the providers left out for
+  their allowance when the only one kept reaches its limit; a low provider that stays out
+  across a restart another provider can carry, named under `alsoLeftOut`; a Grok-authored
+  change reviewed by a low Claude; a window that has already refilled; `both`, an explicit
+  provider and an explicit subset; a project floor of 0 and of 50; two providers left out for
+  different reasons, each with its own reason and time; a dry run reading nothing; a low
+  account passed over, also when the chosen account has no reading, and neither a held one nor
+  the author's own put down to its allowance; the author's own used before a low one, and the text result saying
+  why; every account of a provider low under
+  `auto` and under an explicit requirement; a provider that switched accounts going on with a
+  low one; and the next account by allowance after a usage limit. The report, the attestation,
+  the text result and the cached PASS carry `allowance`; the GitHub comment names the provider
+  and the reason and no amount or account; no hold is written.
+- **`doctor` and `status --allowance`:** readings per provider and per signed-in account (each
+  asked once, those of a provider the requirement leaves out included), one search for each
+  provider doctor's two detections probe, made without holding back its other checks, null when a CLI gives
+  none, no reading for a login a review would not accept (signed out, an API key), a window
+  that reset while its CLI was answering not counted, and no process for a reading in a status
+  that did not ask (none at all when no review account is configured).
+
+1,310 deterministic tests passed in 44 files on Windows on the development host, and
+`pnpm verify:package` passed (`rove-sentinel@1.24.0`).
+
+Live on Windows against Antigravity CLI `1.5.25` and `1.5.26`, Claude Code `2.1.337` and Codex
+CLI `0.174.0`, each signed in through its subscription:
+
+- Each read through the engine's own process runner: Antigravity in about 3.2 seconds, Claude
+  Code in 1.1 to 1.4 seconds with a session cost of zero and no model usage in its answer, and
+  Codex in 0.8 to 1.1 seconds. The Codex app-server exited before answering when its input
+  ended at once, and answered when the input was kept open. Each provider's program was
+  resolved on `PATH` to an absolute path, and its version, sign-in probe and read ran from it.
+- `doctor --project-config` and `status --allowance` showed the floor, the reading of the one
+  provider without review accounts, and those of four signed-in review accounts of two
+  providers, one of them at 0% of its weekly window; plain `status` showed none, ran only the
+  accounts' sign-in probes as before, and returned in under a second.
+- One review with the candidate engine in an isolated state root, under the installed policy
+  with the floor raised to 20 so that a provider on the machine was under it: Antigravity, at
+  16.5% of its weekly window as its own usage probe reported, was left out from the start and
+  no reviewer process was started for it; the
+  account at 0% was passed over for one at 73%; Codex and Claude Code reviewed and adjudicated
+  (18 provider processes, all complete, 428 seconds). The result carried the
+  `providerFallback` with `reason: "low-allowance"` and `restarted: false`, the accounts by
+  label and `allowance` for the three providers. It was the candidate engine's review of the
+  first commit of this change, not the installed gate's attestation; what it and the installed
+  gate's reviews found was fixed in the change and is covered by the tests above.
+
+- A second review with the candidate engine, of the head the installed gate had passed, again
+  in an isolated state root with the floor at 20: Antigravity, by then at 13.5%, was left out
+  with a null `retryAfter` and its reset, the account at 0% was recorded under `passedOver` with
+  what it had left, and each provider's program was resolved on `PATH`. What that review found
+  was fixed in the change as well.
+
+Not yet run live: a provider that actually runs out during a round after the preflight chose
+it, a review that restarts with a provider left out for its allowance, and macOS. One test of
+the suite that this change does not touch (`automaticUpdates.test.ts`, a live watcher whose
+GitHub polls fail) failed once in a full run on a loaded host and passed in every run by
+itself, with and without this change.
+
 ## 1.23.0 Temporary branch-scoped provider, model, and effort overrides — 2026-12-02
 
 Deterministic tests cover (`overrides.test.ts`, `contract.test.ts`):

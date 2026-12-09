@@ -136,8 +136,21 @@ fallback; an explicit requirement never falls back, and neither does a
 safety stop. See [models](models.md#provider-failures-usage-limits-and-fallback).
 When the user declared several [accounts](models.md#accounts) of a provider,
 each provider reviews under one of them, never the author's own while another
-is usable; a failing account is held and the review restarts with the
-provider's next account before the provider is dropped.
+is usable and, from 1.24.0, not below the allowance floor; a failing account
+is held and the review restarts with the provider's next account before the
+provider is dropped.
+From 1.24.0 every process a provider detection starts for one provider is one
+program, resolved once on `PATH` and never a file in the checkout. The review
+also asks the own CLI of each provider it may use, and of each account it may
+use, how much of its usage windows is left, before any reviewer starts. An account below the project's floor ranks after those that are not, and before one held for a failure. For a
+change routed by its author's family, a provider below the floor is left out
+under `auto` while a provider other than the author's own family that is
+not below the floor remains, and under `both` while two providers that are not low remain as well. A restart after a
+provider failed detects and reads again, and applies the same rule, those
+left out for their allowance included. A reading never refuses or fails a
+review, and with none the choice is what it was; only a probe whose process
+tree could not be verifiably cleaned up stops the review. See
+[allowance preflight](models.md#allowance-preflight).
 
 Author-family routing adapts to which providers are installed and authenticated
 and normally puts an opposing provider in the lead: Claude-authored work leads
@@ -270,7 +283,7 @@ are not evidence of live platform qualification.
 | `gate`, `risk`, `shards`, `convergence`, `dispositions` | Review planning and final decisions |
 | `context`, `refmap`, `git` | Committed inputs, isolated checkout and bounded context |
 | `providers`, `process`, `detach`, `cleanup` | CLI adapters and subprocess lifecycle |
-| `subscriptions`, `usageLimits`, `accounts`, `overrides` | Provider availability, usage-limit detection, provider and account holds for the fallback, user review accounts, and temporary branch-scoped provider/model overrides |
+| `subscriptions`, `usageLimits`, `allowance`, `accounts`, `overrides` | Provider availability, usage-limit detection, provider and account holds for the fallback, the allowance each CLI reports before a review, user review accounts, and temporary branch-scoped provider/model overrides |
 | `lint`, `guiEvidence`, `evidenceSlug` | Deterministic and optional visual-evidence checks |
 | `daemon`, `prepush`, `github` | Queue, push enforcement and eligible PR comments |
 | `storage`, `ledger`, `constants` | Records, external-review comparison and protocol limits |

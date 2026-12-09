@@ -280,7 +280,10 @@ describe('review-gate native installer plans', () => {
       },
     }))
       .rejects.toThrow('Claude Code authentication status returned invalid JSON');
-    expect(run).toHaveBeenCalledTimes(8);
+    // Eight probes, and the allowance read of the one provider that is signed
+    // in (Codex), under the same scrubbed environment (1.24.0).
+    expect(run).toHaveBeenCalledTimes(9);
+    expect(run.mock.calls.filter(([command, args]) => command === 'codex' && args[0] === 'app-server')).toHaveLength(1);
     for (const call of run.mock.calls) {
       expect(call[2]).toMatchObject({ allowFailure: true });
       const env = call[2].env;

@@ -455,6 +455,13 @@ export async function runProcess(
     // it skipped every reviewer of the run (PR #519). The rejection itself is
     // unchanged; only the run-wide fence is left alone.
     latchCleanupFailure = true,
+    // A request a server answers only while its standard input is open
+    // (1.24.0): `input` is written, and standard input is closed once this
+    // predicate accepts the standard output so far, so the server answers
+    // before it sees the end of its input. A server that never answers is
+    // ended by the time limit, as any process is. Meant for small outputs:
+    // the predicate reads the whole output after every chunk.
+    endInputWhen,
     // Test seam: the process-tree terminator the error paths call.
     terminateTree = terminateProcessTree,
   } = {},
@@ -481,6 +488,7 @@ export async function runProcess(
     let settled = false;
     let overflowed = false;
     let timedOut = false;
+    let inputEnded = false;
 
     const decodeStdout = () => (binary ? Buffer.concat(stdout) : Buffer.concat(stdout).toString('utf8'));
     const snapshot = () => ({
@@ -522,6 +530,19 @@ export async function runProcess(
         return;
       }
       stdout.push(chunk);
+      if (endInputWhen && !inputEnded) {
+        let answered;
+        try {
+          answered = Boolean(endInputWhen(Buffer.concat(stdout).toString('utf8')));
+        } catch {
+          // A predicate that cannot read the output never keeps the input open.
+          answered = true;
+        }
+        if (answered) {
+          inputEnded = true;
+          child.stdin?.end();
+        }
+      }
     };
 
     const captureStderr = (chunk) => {
@@ -594,6 +615,9 @@ export async function runProcess(
         code: 'STDIN_ERROR',
         command,
       });
+    } else if (typeof endInputWhen === 'function') {
+      // Kept open until the predicate accepts the output (or the time limit).
+      if (input !== undefined) child.stdin.write(input);
     } else if (input !== undefined) child.stdin.end(input);
     else child.stdin.end();
   });

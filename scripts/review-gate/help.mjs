@@ -8,7 +8,8 @@ Start here:
   rove-sentinel install                Install and start the local watcher
   rove-sentinel install --local [--config FILE]
                                        Install with nothing in the repository's files
-  rove-sentinel status                 Inspect health and local records
+  rove-sentinel status [--allowance]   Inspect health and local records; --allowance also asks
+                                       each provider's CLI what is left of its allowance
   rove-sentinel update-check           Check for a newer stable release
   rove-sentinel updates                Inspect automatic engine updates
   rove-sentinel repair                 Fix a paused or stopped watcher, a stale lock or a stuck update

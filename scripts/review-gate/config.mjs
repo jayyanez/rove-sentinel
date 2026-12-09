@@ -22,7 +22,7 @@ function relativeFile(value, label) {
 /** Only installation reads repository configuration; reviews use its frozen snapshot. */
 export function normalizeConfig(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Sentinel configuration must be an object.');
-  const allowed = ['schemaVersion', 'charter', 'lessons', 'guiEvidence', 'guiEvidenceLayout', 'clippy', 'clippyCrates', 'highRiskPaths', 'scriptPaths', 'trustedAuthors', 'providers', 'models', 'lintLanes', 'lintCommands', 'maxShards', 'pathRules', 'p3Mode'];
+  const allowed = ['schemaVersion', 'charter', 'lessons', 'guiEvidence', 'guiEvidenceLayout', 'clippy', 'clippyCrates', 'highRiskPaths', 'scriptPaths', 'trustedAuthors', 'providers', 'models', 'lintLanes', 'lintCommands', 'maxShards', 'pathRules', 'p3Mode', 'allowanceFloorPercent'];
   for (const key of Object.keys(input)) {
     if (!allowed.includes(key)) throw new Error(`Unknown Sentinel configuration key: ${key}`);
   }
@@ -62,7 +62,18 @@ export function normalizeConfig(input = {}) {
     ...(input.lintCommands !== undefined ? { lintCommands: normalizeLintCommands(input.lintCommands) } : {}),
     ...(input.pathRules !== undefined ? { pathRules: normalizePathRules(input.pathRules) } : {}),
     ...(input.p3Mode !== undefined ? { p3Mode: input.p3Mode } : {}),
+    ...(input.allowanceFloorPercent !== undefined ? { allowanceFloorPercent: normalizeAllowanceFloor(input.allowanceFloorPercent) } : {}),
   };
+}
+
+/**
+ * The share of a usage window below which a provider, or one of its review
+ * accounts, is passed over while another is usable (1.24.0). 0 turns that
+ * choice off; the engine's default applies when the key is omitted.
+ */
+function normalizeAllowanceFloor(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 90) throw new Error('allowanceFloorPercent must be a whole number from 0 to 90.');
+  return value;
 }
 
 /** The folders of the crates Clippy runs in; without this list it finds them by their Cargo.toml. */
